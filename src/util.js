@@ -291,7 +291,7 @@ function shrinkEmbeds(embeds, max = 5800) {
   return embeds;
 }
 
-// Kom ihåg allt boten skapar, så att /setup rensa kan ta bort exakt det
+// Kom ihåg vilka kanaler och roller boten har skapat
 function trackCreated(guild, kind, id) {
   if (!id) return;
   const g = require('./db').guild(guild.id);

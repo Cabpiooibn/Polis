@@ -1,4 +1,4 @@
-// /setup – all, utseende, visa, rensa och en sak i taget (setupone.js). Allt finns också i /inställningar.
+// /setup – all, utseende, visa och en sak i taget (setupone.js). Allt finns också i /inställningar.
 const db = require('../db');
 const {
   COLORS, EPHEMERAL, embed, managerRoles, isManager,
@@ -19,7 +19,6 @@ async function handleSetup(interaction) {
 
   if (sub === 'all') return setupAll.run(interaction);
   if (require('./setupone').isOne(sub)) return require('./setupone').handle(interaction, sub);
-  if (sub === 'rensa') return require('./wipe').handleSlash(interaction);
 
   if (sub === 'utseende') {
     await interaction.deferReply({ flags: EPHEMERAL });

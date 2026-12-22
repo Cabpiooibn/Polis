@@ -36,7 +36,7 @@ Discord-bot för polisen: tjänstetid, veckomål, rapporter och inaktivitet. All
 
 **Alla:** `/tjänst in`, `ut`, `status`, `min-tid` · `/aktivitet topplista`, `statistik`, `person` · `/inaktivitet anmäl`, `avsluta`, `lista`
 
-**Ledningen:** `/inställningar` · `/setup all`, `visa`, `utseende`, `rensa` · `/aktivitet rapport`, `inaktiva`, `historik`, `lägg-till-pass`, `justera`, `stämpla-ut` · `/uppdatera`
+**Ledningen:** `/inställningar` · `/setup all`, `visa`, `utseende` · `/aktivitet rapport`, `inaktiva`, `historik`, `lägg-till-pass`, `justera`, `stämpla-ut` · `/uppdatera`
 
 **En sak i taget:** `/setup tjänstekanal`, `inaktivitetskanal`, `granskningskanal`, `rapportkanal`, `aktivitetslogg`, `inaktivitetslogg`, `påminnelsekanal`, `välkomstkanal`, `polisroll`, `ledningsroll`, `tjänstroll`, `inaktivroll`, `veckanspolis` och `veckomål`. Panelerna läggs upp direkt i kanalen du väljer.
 

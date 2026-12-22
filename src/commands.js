@@ -54,8 +54,7 @@ const setup = new SlashCommandBuilder()
   .addSubcommand((s) => s.setName('veckanspolis').setDescription('Rollen som Veckans polis får')
     .addRoleOption((o) => o.setName('roll').setDescription('Välj roll').setRequired(true)))
   .addSubcommand((s) => s.setName('veckomål').setDescription('Timmar per vecka som varje polis ska ha')
-    .addNumberOption((o) => o.setName('timmar').setDescription('0 = inget mål').setRequired(true).setMinValue(0).setMaxValue(168)))
-  .addSubcommand((s) => s.setName('rensa').setDescription('Töm servern på kanaler och roller (visar först, sedan bekräftar du)'));
+    .addNumberOption((o) => o.setName('timmar').setDescription('0 = inget mål').setRequired(true).setMinValue(0).setMaxValue(168)));
 
 const tjanst = new SlashCommandBuilder()
   .setName('tjänst')

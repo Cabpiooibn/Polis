@@ -33,13 +33,11 @@ async function route(interaction, ctx = {}) {
     if (interaction.customId.startsWith('lb:')) return activity.handleLeaderboardButton(interaction);
     if (interaction.customId.startsWith('inact:')) return inactivity.handleButton(interaction);
     if (interaction.customId.startsWith('rep:')) return report.handleButton(interaction);
-    if (interaction.customId.startsWith('wipe:')) return require('./features/wipe').handleButton(interaction);
   }
   if (interaction.isModalSubmit()) {
     if (interaction.customId === 'inact:modal') return inactivity.handleSubmit(interaction);
     if (interaction.customId.startsWith('inact:denyreason:')) return inactivity.handleDenyReason(interaction);
     if (interaction.customId.startsWith('menu:modal:')) return menu.handleModal(interaction);
-    if (interaction.customId.startsWith('wipe:confirm:')) return require('./features/wipe').handleModal(interaction);
     if (interaction.customId.startsWith('pass:modal:')) return require('./features/passes').handleModal(interaction);
   }
   return null;
@@ -98,6 +96,7 @@ function staleText(interaction) {
   const id = interaction.customId || '';
   if (id.startsWith('rakel:')) return 'Rakel är borttagen från boten. Ledningen kan radera det här meddelandet.';
   if (id.startsWith('app:')) return 'Polisansökan är borttagen. Ledningen kan radera det här meddelandet.';
+  if (id.startsWith('wipe:')) return 'Att tömma servern är borttaget från boten.';
   if (interaction.isChatInputCommand?.()) return 'Det här kommandot finns inte längre. Starta om Discord-appen så försvinner det ur listan.';
   return 'Den här knappen används inte längre. Ledningen kan lägga upp panelen igen.';
 }
