@@ -2,8 +2,9 @@
 // Ordning för varje sak: valt i kommandot › redan inställt › hittat via namnet › skapas.
 // Boten kollar alltid vad som finns först, så inget dubbleras om man kör kommandot igen.
 const {
-  ChannelType, PermissionFlagsBits: P, PermissionsBitField, OverwriteType, ActionRowBuilder, ButtonBuilder, ButtonStyle,
+  ChannelType, PermissionFlagsBits: P, PermissionsBitField, OverwriteType,
 } = require('discord.js');
+const buttons = require('../buttons');
 const db = require('../db');
 const {
   COLORS, EPHEMERAL, embed, roleProblem, managerRoles, setPanelChannel, shrinkEmbeds, ensureBotAccess, fit, leadSummary, roleClash, categoryOk, allowedOverwrites,
@@ -391,12 +392,9 @@ async function setupAll(interaction, options) {
   if (made.length) e.addFields({ name: `🆕 Skapat (${made.length})`, value: fit(made, 1024) });
   if (logLines.some((l) => l.startsWith('➕'))) e.addFields({ name: '📁 Loggkanaler', value: fit(logLines, 1024) });
   if (fix.length) e.addFields({ name: '⚠️ Att fixa', value: fit(fix.map((x) => `• ${x}`), 1024) });
-  const buttons = new ActionRowBuilder().addComponents(
-    new ButtonBuilder().setCustomId('menu:main').setLabel('Öppna inställningar').setEmoji('⚙️').setStyle(ButtonStyle.Primary),
-    new ButtonBuilder().setCustomId('menu:build').setLabel('Kör igen').setEmoji('🔄').setStyle(ButtonStyle.Secondary),
-  );
+  const next = buttons.row(buttons.button('settings', { style: buttons.BLUE }), buttons.button('leadBack', { label: 'Ledning' }), buttons.custom('menu:build', 'Kör igen', '🔄'));
   return interaction.editReply({
-    content: '', embeds: shrinkEmbeds([e]), components: [buttons], allowedMentions: { parse: [] },
+    content: '', embeds: shrinkEmbeds([e]), components: [next], allowedMentions: { parse: [] },
   });
 }
 

@@ -1,7 +1,8 @@
 // Veckorapport, livepanel och påminnelser
 const {
-  AttachmentBuilder, PermissionFlagsBits: P, ActionRowBuilder, ButtonBuilder, ButtonStyle,
+  AttachmentBuilder, PermissionFlagsBits: P,
 } = require('discord.js');
+const buttons = require('../buttons');
 const db = require('../db');
 const charts = require('../charts');
 const cards = require('../cards');
@@ -9,7 +10,7 @@ const look = require('../look');
 const t = require('../time');
 const {
   COLORS, EPHEMERAL, embed, send, bar, fit, fetchMember, shrinkEmbeds, fetchTextChannel, removeOldPanels,
-  ensureBotAccess, quickButtons, fetchAllMembers, inOrder, inParallel, inactivityByUser,
+  ensureBotAccess, fetchAllMembers, inOrder, inParallel, inactivityByUser,
 } = require('../util');
 const watch = require('./watch');
 const activity = require('./activity');
@@ -189,7 +190,7 @@ async function sendReport(guild, period = 'forra') {
   const wk = period === 'forra' ? t.prevWeekKey() : t.weekKey();
   let result = { ok: false, channelId: null, error: 'Ingen rapportkanal är vald. Välj en under 🎯 Veckomål i `/inställningar` (eller kör `/setup all`).' };
   if (targets.length) {
-    const payload = { ...(await buildReport(guild, period)), components: [quickButtons('me', 'top', 'stats')] };
+    const payload = { ...(await buildReport(guild, period)), components: [buttons.quick('page', 'top')] };
     const errors = [];
     for (const id of targets) {
       const channel = await fetchTextChannel(guild, id);
@@ -256,19 +257,11 @@ async function sendReminders(guild, g) {
 
 // ---------- Livepanel i rapportkanalen ----------
 // Visar veckan hittills som rapportkort och uppdateras av sig själv var 15:e minut.
-function panelButtons() {
-  return [new ActionRowBuilder().addComponents(
-    new ButtonBuilder().setCustomId('rep:forra').setLabel('Förra veckan').setEmoji('⏮️').setStyle(ButtonStyle.Secondary),
-    new ButtonBuilder().setCustomId('duty:me').setLabel('Min tid').setEmoji('📊').setStyle(ButtonStyle.Primary),
-    new ButtonBuilder().setCustomId('rep:refresh').setLabel('Uppdatera').setEmoji('🔄').setStyle(ButtonStyle.Secondary),
-  )];
-}
-
 async function panelPayload(guild) {
   const payload = await buildReport(guild, 'vecka');
   const first = payload.embeds[0];
   first.setFooter({ text: `${look.brandName(guild)} · uppdateras automatiskt · slutrapporten kommer måndag 00:05` });
-  return { ...payload, components: panelButtons() };
+  return { ...payload, components: [buttons.quick('repLast', 'page', 'repRefresh')] };
 }
 
 const postPanel = (guild, channel) => inOrder(`panel:req:${guild.id}`, () => doPostPanel(guild, channel));

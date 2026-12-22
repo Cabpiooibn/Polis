@@ -111,12 +111,17 @@ const installningar = new SlashCommandBuilder()
   .setDescription('Öppna setup-menyn – ställ in allt med knappar (ledning)')
   .setContexts(InteractionContextType.Guild);
 
+const ledning = new SlashCommandBuilder()
+  .setName('ledning')
+  .setDescription('Allt för ledningen med knappar: tider, pass, anmälningar och rapport')
+  .setContexts(InteractionContextType.Guild);
+
 const uppdatera = new SlashCommandBuilder()
   .setName('uppdatera')
   .setDescription('Hämta senaste versionen av boten och starta om (ledning)')
   .setContexts(InteractionContextType.Guild)
   .addBooleanOption((o) => o.setName('tvinga').setDescription('Installera om även om du redan har senaste versionen'));
 
-const commands = [installningar, setup, tjanst, aktivitet, inaktivitet, uppdatera];
+const commands = [ledning, installningar, setup, tjanst, aktivitet, inaktivitet, uppdatera];
 
 module.exports = { commands, commandsJSON: () => commands.map((c) => c.toJSON()) };

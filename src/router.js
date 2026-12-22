@@ -8,39 +8,62 @@ const report = require('./features/report');
 const setup = require('./features/setup');
 const menu = require('./features/menu');
 
-async function route(interaction, ctx = {}) {
-  // "Är du kvar?"-knappar fungerar även i DM
-  if (interaction.isButton() && interaction.customId.startsWith('still:')) return activity.handleStill(interaction);
-  if (!interaction.inGuild()) return null;
+const lead = require('./features/lead');
+const passes = require('./features/passes');
 
-  if (interaction.isChatInputCommand()) {
-    switch (interaction.commandName) {
-      case 'inställningar': return menu.open(interaction);
-      case 'setup': return setup.handleSetup(interaction);
-      case 'tjänst': return activity.handleTjanst(interaction);
-      case 'aktivitet': return activity.handleAktivitet(interaction, report);
-      case 'inaktivitet': return inactivity.handleSlash(interaction);
-      case 'uppdatera': return handleUpdate(interaction, ctx);
-      default: return null;
-    }
-  }
-  if ((interaction.isButton() || interaction.isAnySelectMenu()) && interaction.customId.startsWith('menu:')) return menu.handleComponent(interaction);
-  if (interaction.isButton() && interaction.customId === 'struct:go') return menu.handleBuild(interaction);
-  if (interaction.isStringSelectMenu?.() && interaction.customId === 'duty:goselect') return activity.handleButton(interaction);
-  if ((interaction.isButton() || interaction.isStringSelectMenu?.()) && interaction.customId.startsWith('pass:')) return require('./features/passes').handleComponent(interaction);
-  if (interaction.isButton()) {
-    if (interaction.customId.startsWith('duty:')) return activity.handleButton(interaction);
-    if (interaction.customId.startsWith('lb:')) return activity.handleLeaderboardButton(interaction);
-    if (interaction.customId.startsWith('inact:')) return inactivity.handleButton(interaction);
-    if (interaction.customId.startsWith('rep:')) return report.handleButton(interaction);
-  }
-  if (interaction.isModalSubmit()) {
-    if (interaction.customId === 'inact:modal') return inactivity.handleSubmit(interaction);
-    if (interaction.customId.startsWith('inact:denyreason:')) return inactivity.handleDenyReason(interaction);
-    if (interaction.customId.startsWith('menu:modal:')) return menu.handleModal(interaction);
-    if (interaction.customId.startsWith('pass:modal:')) return require('./features/passes').handleModal(interaction);
-  }
-  return null;
+// Kommandon: namn → vad som körs
+const COMMANDS = {
+  'ledning': lead.open,
+  'inställningar': menu.open,
+  'setup': setup.handleSetup,
+  'tjänst': activity.handleTjanst,
+  'aktivitet': (i) => activity.handleAktivitet(i, report),
+  'inaktivitet': inactivity.handleSlash,
+  'uppdatera': handleUpdate,
+};
+// Knappar och listor: det som står före första ":" i id:t → delen av boten som svarar
+const COMPONENTS = {
+  still: activity.handleStill, // "Är du kvar?" – fungerar även i DM
+  duty: activity.handleButton,
+  lb: activity.handleLeaderboardButton,
+  inact: inactivity.handleButton,
+  rep: report.handleButton,
+  led: lead.handleComponent,
+  pass: passes.handleComponent,
+  menu: menu.handleComponent,
+  struct: menu.handleBuild,
+};
+// Formulär, på samma sätt
+const MODALS = {
+  inact: inactivity.handleModal, led: lead.handleModal, pass: passes.handleModal, menu: menu.handleModal,
+};
+
+// Dubbeltryck på mobilen: samma knapp på samma meddelande två gånger inom 0,8 s räknas som ett tryck.
+// I privata svar byts "Gå i tjänst" ut mot "Gå ur tjänst" på samma plats – ett dubbeltryck där får inte stämpla ut direkt igen.
+// Trycker man på något annat emellan räknas allt.
+const DOUBLE_MS = 800;
+const SWAP = /^duty:(in|out):u$/;
+const lastPress = new Map(); // person → { key, at }
+function isDoublePress(interaction) {
+  if (!interaction.isButton() || !interaction.message?.id) return false;
+  const now = Date.now();
+  const swap = SWAP.test(interaction.customId);
+  const key = `${interaction.message?.id}:${swap ? 'stämpla' : interaction.customId}`;
+  const last = lastPress.get(interaction.user.id);
+  lastPress.delete(interaction.user.id); // läggs sist, så att de äldsta städas först
+  lastPress.set(interaction.user.id, { key, at: now });
+  if (lastPress.size > 500) lastPress.delete(lastPress.keys().next().value);
+  return Boolean(last && last.key === key && now - last.at < (swap ? 1500 : DOUBLE_MS));
+}
+
+async function route(interaction, ctx = {}) {
+  if (interaction.isChatInputCommand()) return interaction.inGuild() ? COMMANDS[interaction.commandName]?.(interaction, ctx) : null;
+  const area = String(interaction.customId ?? '').split(':')[0];
+  if (!interaction.inGuild() && area !== 'still') return null;
+  if (interaction.isModalSubmit()) return MODALS[area]?.(interaction);
+  if (!(interaction.isButton() || interaction.isAnySelectMenu()) || !Object.hasOwn(COMPONENTS, area)) return null;
+  if (isDoublePress(interaction)) return interaction.deferUpdate(); // första trycket svarar
+  return COMPONENTS[area](interaction);
 }
 
 // Bara en uppdatering i taget (konsolen och /uppdatera samtidigt skulle skriva samma filer)

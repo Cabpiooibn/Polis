@@ -98,19 +98,6 @@ async function send(guild, channelId, payload) {
   }
 }
 
-// Knapprad som poliserna kan trycka på under rapporter och påminnelser (svaren är privata)
-function quickButtons(...which) {
-  const { ActionRowBuilder, ButtonBuilder, ButtonStyle } = require('discord.js');
-  const all = {
-    out: () => new ButtonBuilder().setCustomId('duty:out').setLabel('Gå ur tjänst').setEmoji('🔴').setStyle(ButtonStyle.Danger),
-    me: () => new ButtonBuilder().setCustomId('duty:me').setLabel('Min tid').setEmoji('📊').setStyle(ButtonStyle.Primary),
-    top: () => new ButtonBuilder().setCustomId('duty:top').setLabel('Topplista').setEmoji('🏆').setStyle(ButtonStyle.Secondary),
-    stats: () => new ButtonBuilder().setCustomId('duty:stats').setLabel('Statistik').setEmoji('📈').setStyle(ButtonStyle.Secondary),
-    inactive: () => new ButtonBuilder().setCustomId('menu:act:inactList').setLabel('Visa alla inaktiva').setEmoji('📋').setStyle(ButtonStyle.Secondary),
-  };
-  return new ActionRowBuilder().addComponents(which.map((k) => all[k]()));
-}
-
 // Vad boten behöver i en kanal för att kunna skriva sina meddelanden
 const CHANNEL_NEEDS = [
   [PermissionFlagsBits.ViewChannel, 'Visa kanal'], [PermissionFlagsBits.SendMessages, 'Skicka meddelanden'],
@@ -423,7 +410,7 @@ function inactivityByUser(g) {
 
 module.exports = {
   inactivityByUser,
-  quickButtons, channelMissing, ensureBotAccess, sendFirst, inOrder, roleClash, categoryOk, allowedOverwrites,
+  channelMissing, ensureBotAccess, sendFirst, inOrder, roleClash, categoryOk, allowedOverwrites,
   COLORS, EPHEMERAL, embed, isManager, managerRoles, brandName, brandColor, fetchTextChannel, send, roleProblem,
   addRole, removeRole, queueRole, fetchMember, fetchAllMembers, dm, rolesAboveLead, leadSummary, bar, fit, setPanelChannel, removeOldPanels, embedsLength, shrinkEmbeds, sendLog, inParallel,
 };

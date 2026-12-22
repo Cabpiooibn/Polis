@@ -1,8 +1,9 @@
 // Inaktivitetsanmälan: formulär -> ledningen godkänner/nekar -> roll under perioden
 const {
-  ActionRowBuilder, ButtonBuilder, ButtonStyle, ModalBuilder, TextInputBuilder,
+  ModalBuilder, TextInputBuilder,
   TextInputStyle, LabelBuilder, AttachmentBuilder,
 } = require('discord.js');
+const buttons = require('../buttons');
 const db = require('../db');
 const cards = require('../cards');
 const look = require('../look');
@@ -26,11 +27,7 @@ function panelMessage(guild) {
       'Kommer du tillbaka tidigare? Gå bara i tjänst, så avslutas inaktiviteten automatiskt.',
     ].join('\n'));
   if (brand.thumb) e.setThumbnail(brand.thumb);
-  const row = new ActionRowBuilder().addComponents(
-    new ButtonBuilder().setCustomId('inact:open').setLabel('Anmäl inaktivitet').setEmoji('📝').setStyle(ButtonStyle.Primary),
-    new ButtonBuilder().setCustomId('inact:end').setLabel('Jag är tillbaka').setEmoji('👋').setStyle(ButtonStyle.Success),
-    new ButtonBuilder().setCustomId('inact:list').setLabel('Kalender').setEmoji('📅').setStyle(ButtonStyle.Secondary),
-  );
+  const row = buttons.quick('apply', 'back', 'mine', 'calendar');
   return { embeds: [...brand.topEmbeds, e], components: [row], files: brand.files };
 }
 
@@ -119,9 +116,10 @@ async function logInact(guild, color, text) {
   await sendLog(guild, db.guild(guild.id).config.inactivity?.logChannel, embed(guild, color).setDescription(text));
 }
 
-function formModal() {
+// inPage = formuläret öppnades från Min sida, så svaret hamnar i samma meddelande
+function formModal(inPage) {
   return new ModalBuilder()
-    .setCustomId('inact:modal')
+    .setCustomId(inPage ? 'inact:modal:u' : 'inact:modal')
     .setTitle('Inaktivitetsanmälan')
     .addLabelComponents(
       new LabelBuilder().setLabel('Från datum').setDescription('T.ex. idag, 24 dec, 24/12 eller 2026-12-24')
@@ -133,9 +131,9 @@ function formModal() {
     );
 }
 
-function denyModal(id) {
+function denyModal(id, customId = `inact:denyreason:${id}`) {
   return new ModalBuilder()
-    .setCustomId(`inact:denyreason:${id}`)
+    .setCustomId(customId)
     .setTitle('Neka inaktivitet')
     .addLabelComponents(
       new LabelBuilder().setLabel('Anledning (skickas till personen)')
@@ -179,12 +177,7 @@ Senast i tjänst: ${s?.lastOut ? `<t:${t.unix(s.lastOut)}:R>` : (g.duty?.[rec.us
   return e;
 }
 
-function reviewButtons(id) {
-  return new ActionRowBuilder().addComponents(
-    new ButtonBuilder().setCustomId(`inact:approve:${id}`).setLabel('Godkänn').setEmoji('✅').setStyle(ButtonStyle.Success),
-    new ButtonBuilder().setCustomId(`inact:deny:${id}`).setLabel('Neka').setEmoji('❌').setStyle(ButtonStyle.Danger),
-  );
-}
+const reviewButtons = (id) => buttons.row(buttons.button('approve', { add: id }), buttons.button('deny', { add: id }));
 
 // Är någon godkänd inaktiv under en viss datumperiod? (onlyApproved = bara pågående godkända, inte avslutade)
 function inactiveDuring(g, userId, from, to, onlyApproved = false, recs = Object.values(g.inactivity)) {
@@ -207,9 +200,7 @@ async function applyRoles(guild, g, rec) {
   if (member && await addRole(member, roleId, `Inaktivitet #${rec.id}`)) { rec.roleGiven = true; db.save(); }
 }
 
-const cancelRow = (id) => new ActionRowBuilder().addComponents(
-  new ButtonBuilder().setCustomId(`inact:cancel:${id}`).setLabel('Ta tillbaka anmälan').setEmoji('🗑️').setStyle(ButtonStyle.Danger),
-);
+const cancelRow = (id) => buttons.row(buttons.button('cancel', { add: id }));
 
 // Kom någon tillbaka till servern under sin inaktivitet? Rollerna försvinner när man lämnar – ge rollen igen (schemat gör det).
 function onRejoin(guild, userId) {
@@ -220,24 +211,33 @@ function onRejoin(guild, userId) {
 }
 
 async function handleSubmit(interaction) {
-  await interaction.deferReply({ flags: EPHEMERAL });
+  const { guild } = interaction;
+  const inPage = interaction.customId.endsWith(':u') && interaction.isFromMessage();
+  if (inPage) await interaction.deferUpdate(); else await interaction.deferReply({ flags: EPHEMERAL });
+  const r = await submit(interaction);
+  if (inPage) return interaction.editReply(minePayload(guild, interaction.user.id, r.content));
+  return interaction.editReply({ content: r.content, components: r.components ?? [] });
+}
+
+// Kollar formuläret och skickar anmälan till ledningen. Returnerar { content, components } att svara med.
+async function submit(interaction) {
   const g = db.guild(interaction.guild.id);
   const cfg = g.config.inactivity;
   if (!cfg?.reviewChannel) {
-    return interaction.editReply('Inaktivitet är inte inställt än. Be ledningen köra `/setup all`.');
+    return { content: 'Inaktivitet är inte inställt än. Be ledningen köra `/setup all`.' };
   }
   const from = t.parseDate(interaction.fields.getTextInputValue('from'));
   const to = t.parseDate(interaction.fields.getTextInputValue('to'));
   const reason = interaction.fields.getTextInputValue('reason').trim().replace(/\n{3,}/g, '\n\n');
-  if (reason.length < 3) return interaction.editReply('❌ Skriv en anledning (minst 3 tecken).');
+  if (reason.length < 3) return { content: '❌ Skriv en anledning (minst 3 tecken).' };
   if (!from || !to) {
-    return interaction.editReply('❌ Jag förstod inte datumen. Skriv till exempel **24 dec**, **24/12** eller **2026-12-24**.');
+    return { content: '❌ Jag förstod inte datumen. Skriv till exempel **24 dec**, **24/12** eller **2026-12-24**.' };
   }
-  if (to < from) return interaction.editReply('❌ Slutdatumet kan inte vara före startdatumet.');
-  if (to < t.todayStr()) return interaction.editReply('❌ Perioden har redan passerat.');
-  if (from > t.addDays(t.todayStr(), 365)) return interaction.editReply('❌ Startdatumet ligger mer än ett år fram. Kolla att årtalet stämmer.');
+  if (to < from) return { content: '❌ Slutdatumet kan inte vara före startdatumet.' };
+  if (to < t.todayStr()) return { content: '❌ Perioden har redan passerat.' };
+  if (from > t.addDays(t.todayStr(), 365)) return { content: '❌ Startdatumet ligger mer än ett år fram. Kolla att årtalet stämmer.' };
   if (t.addDays(from, MAX_DAYS) < to) {
-    return interaction.editReply(`❌ En anmälan kan vara högst ${MAX_DAYS} dagar.`);
+    return { content: `❌ En anmälan kan vara högst ${MAX_DAYS} dagar.` };
   }
 
   // samma period två gånger ger bara dubbelt jobb för ledningen
@@ -245,10 +245,10 @@ async function handleSubmit(interaction) {
     && r.from <= to && r.to >= from);
   if (dup) {
     // första svaret (med knappen) försvinner när man startar om Discord – ge knappen här också
-    return interaction.editReply({
+    return {
       content: `❌ Du har redan en anmälan som täcker en del av perioden: #${dup.id} ${t.prettyDate(dup.from)} – ${t.prettyDate(dup.to)} (${STATUS[dup.status].text.toLowerCase()}).${dup.status === 'pending' ? ' Ta tillbaka den först om du vill ändra datumen.' : ''}`,
       components: dup.status === 'pending' ? [cancelRow(dup.id)] : [],
-    });
+    };
   }
 
   const id = g.nextInactivityId++;
@@ -269,7 +269,7 @@ async function handleSubmit(interaction) {
     delete g.inactivity[id];
     db.save();
     console.warn(`[${interaction.guild.name}] Inaktivitetsanmälan kunde inte skickas: ${sent.problems.map((x) => `#${interaction.guild.channels.cache.get(x.id)?.name ?? x.id}: ${x.why}`).join('; ')}`);
-    return interaction.editReply(`❌ Anmälan kunde inte skickas till ledningen – boten kan inte skriva i granskningskanalen <#${cfg.reviewChannel}> (${reviewProblem?.why ?? 'okänt fel'}). Säg till ledningen: de fixar det med \`/setup all\` eller genom att ge boten **Visa kanal** och **Skicka meddelanden** i kanalen.`);
+    return { content: `❌ Anmälan kunde inte skickas till ledningen – boten kan inte skriva i granskningskanalen <#${cfg.reviewChannel}> (${reviewProblem?.why ?? 'okänt fel'}). Säg till ledningen: de fixar det med \`/setup all\` eller genom att ge boten **Visa kanal** och **Skicka meddelanden** i kanalen.` };
   }
   rec.messageId = sent.msg.id;
   rec.channelId = sent.channelId;
@@ -281,116 +281,169 @@ async function handleSubmit(interaction) {
     }).catch(() => {});
   }
   await logInact(interaction.guild, COLORS.gold, `📝 <@${rec.userId}> anmälde inaktivitet #${id} · ${t.prettyDate(from)} – ${t.prettyDate(to)} · väntar på svar`);
-  return interaction.editReply({
+  return {
     content: `✅ Din anmälan (#${id}) för **${t.prettyDate(from)} – ${t.prettyDate(to)}** är skickad till ledningen. Du får svar i DM.`,
     components: [cancelRow(id)],
-  });
+  };
 }
 
-// Svaret när man är tillbaka – med en knapp för att gå i tjänst direkt
-function backPayload(ended) {
-  if (!ended) return { content: 'Du har ingen pågående inaktivitet.', components: [] };
+// ---------- Min inaktivitet (fliken på Min sida) ----------
+
+const period = (r) => `${t.prettyDate(r.from)} – ${t.prettyDate(r.to)}`;
+
+// Är man borta nu, vad väntar på svar, vad kommer och hur gick det med de senaste?
+function minePayload(guild, userId, note = '') {
+  const g = db.guild(guild.id);
+  const today = t.todayStr();
+  const mine = Object.values(g.inactivity).filter((r) => r.userId === userId).sort(byFrom);
+  const now = mine.filter((r) => r.status === 'approved' && r.from <= today && r.to >= today);
+  const pending = mine.filter((r) => r.status === 'pending');
+  const later = mine.filter((r) => r.status === 'approved' && r.from > today);
+  const old = mine.filter((r) => ['ended', 'denied', 'cancelled', 'expired'].includes(r.status)).slice(-5).reverse();
+  const e = embed(guild, now.length ? COLORS.gold : null)
+    .setTitle('💤 Min inaktivitet')
+    .setDescription(now.length ? `Du är inaktiv till och med **${t.prettyDate(now.at(-1).to)}**.` : 'Du är inte inaktiv just nu.');
+  if (pending.length) e.addFields({ name: '⏳ Väntar på svar', value: fit(pending.map((r) => `#${r.id} · ${period(r)}`)) });
+  if (later.length) e.addFields({ name: '📅 Kommande', value: fit(later.map((r) => `#${r.id} · ${period(r)}`)) });
+  if (old.length) {
+    e.addFields({
+      name: '🗒️ Senaste', value: fit(old.map((r) => `#${r.id} · ${period(r)} · ${STATUS[r.status].text.split(' – ')[0]}${r.status === 'denied' && r.denyReason ? `: ${r.denyReason.replace(/\s+/g, ' ').slice(0, 80)}` : ''}`)),
+    });
+  }
+  const items = [buttons.button('apply', { add: 'u' })];
+  if (now.length) items.push(buttons.button('back', { add: 'u' }));
+  // en knapp per anmälan som väntar (högst två får plats)
+  for (const r of pending.slice(0, 2)) items.push(buttons.button('cancel', { add: `${r.id}:u`, label: pending.length > 1 ? `Ta tillbaka #${r.id}` : null }));
+  items.push(buttons.button('calendar', { add: 'u' }));
   return {
-    content: '👋 Din inaktivitet är avslutad. Välkommen tillbaka!',
-    components: [new ActionRowBuilder().addComponents(
-      new ButtonBuilder().setCustomId('duty:in:u').setLabel('Gå i tjänst').setEmoji('🟢').setStyle(ButtonStyle.Success),
-    )],
+    content: note || null, embeds: [e], components: [buttons.row(...items), buttons.tabs('away')], files: [], attachments: [], allowedMentions: { parse: [] },
   };
 }
 
 // Medlemmen tar tillbaka sin anmälan innan ledningen har svarat
-async function handleCancel(interaction, idStr) {
-  const g = db.guild(interaction.guild.id);
+async function handleCancel(interaction, idStr, inPage) {
+  const { guild } = interaction;
+  const g = db.guild(guild.id);
   const rec = g.inactivity[idStr];
+  const show = (text) => interaction.update(inPage ? minePayload(guild, interaction.user.id, text) : { content: text, components: [] });
   if (!rec || rec.userId !== interaction.user.id) return interaction.reply({ content: 'Anmälan hittades inte.', flags: EPHEMERAL });
   if (rec.status !== 'pending') {
-    const tip = rec.status === 'approved' ? ' Är du tillbaka tidigare? Tryck **Jag är tillbaka** i panelen.' : '';
-    return interaction.update({ content: `Anmälan #${rec.id} kan inte tas tillbaka – den är redan hanterad (${STATUS[rec.status].text}).${tip}`, components: [] });
+    const tip = rec.status === 'approved' ? ' Är du tillbaka tidigare? Tryck **Jag är tillbaka**.' : '';
+    return show(`Anmälan #${rec.id} kan inte tas tillbaka – den är redan hanterad (${STATUS[rec.status].text}).${tip}`);
   }
   rec.status = 'cancelled';
   rec.handledBy = interaction.user.id;
   db.save();
-  await interaction.update({ content: `🗑️ Du tog tillbaka anmälan #${rec.id} (${t.prettyDate(rec.from)} – ${t.prettyDate(rec.to)}).`, components: [] });
-  await refreshReview(interaction.guild, g, rec);
-  await logInact(interaction.guild, COLORS.gray, `🗑️ <@${rec.userId}> tog tillbaka inaktivitet #${rec.id} · ${t.prettyDate(rec.from)} – ${t.prettyDate(rec.to)}`);
+  await show(`🗑️ Du tog tillbaka anmälan #${rec.id} (${period(rec)}).`);
+  await refreshReview(guild, g, rec);
+  await logInact(guild, COLORS.gray, `🗑️ <@${rec.userId}> tog tillbaka inaktivitet #${rec.id} · ${period(rec)}`);
   return null;
 }
 
-async function handleButton(interaction) {
-  const [, action, idStr] = interaction.customId.split(':');
-  if (action === 'open') {
-    if (!db.guild(interaction.guild.id).config.inactivity?.reviewChannel) {
-      return interaction.reply({ content: 'Inaktivitet är inte inställt än. Be ledningen köra `/setup all`.', flags: EPHEMERAL });
+// "Jag är tillbaka": avsluta inaktiviteten nu
+async function handleBack(interaction, inPage) {
+  const { guild, user } = interaction;
+  if (inPage) await interaction.deferUpdate(); else await interaction.deferReply({ flags: EPHEMERAL });
+  const ended = await endEarly(guild, user.id, 'Avslutad av medlemmen');
+  const text = ended ? '👋 Din inaktivitet är avslutad. Välkommen tillbaka!' : 'Du har ingen pågående inaktivitet.';
+  if (inPage) return interaction.editReply(minePayload(guild, user.id, text));
+  return interaction.editReply({ content: text, components: ended ? buttons.myPage(db.guild(guild.id), user.id) : [] });
+}
+
+function openForm(interaction, inPage = false) {
+  if (!db.guild(interaction.guild.id).config.inactivity?.reviewChannel) {
+    return interaction.reply({ content: 'Inaktivitet är inte inställt än. Be ledningen köra `/setup all`.', flags: EPHEMERAL });
+  }
+  return interaction.showModal(formModal(inPage));
+}
+
+// ---------- Ledningens svar ----------
+
+// Går anmälan att svara på? Returnerar varför inte, annars null.
+function closedWhy(rec) {
+  if (!rec) return 'Anmälan hittades inte.';
+  if (rec.status !== 'pending') return `Anmälan är redan hanterad (${STATUS[rec.status].text}).`;
+  return null;
+}
+
+// Godkänn eller neka. Sparas direkt; roll, panel, logg och DM sköts i den returnerade funktionen, så att Discord kan få svar först.
+function decide(guild, rec, by, yes, reason = null) {
+  const g = db.guild(guild.id);
+  rec.status = yes ? 'approved' : 'denied';
+  rec.handledBy = by.id;
+  if (!yes) rec.denyReason = reason;
+  db.save();
+  return async () => {
+    if (yes) {
+      await applyRoles(guild, g, rec);
+      await updatePanel(guild).catch(() => {});
     }
-    return interaction.showModal(formModal());
-  }
-  if (action === 'end') {
-    await interaction.deferReply({ flags: EPHEMERAL });
-    const ended = await endEarly(interaction.guild, interaction.user.id, 'Avslutad av medlemmen');
-    return interaction.editReply(backPayload(ended));
-  }
-  if (action === 'list') return handleList(interaction);
-  if (action === 'cancel') return handleCancel(interaction, idStr);
+    await logInact(guild, yes ? COLORS.green : COLORS.red, `${yes ? '✅' : '❌'} Inaktivitet #${rec.id} för <@${rec.userId}> **${yes ? 'godkänd' : 'nekad'}** av <@${by.id}>${yes ? ` · ${period(rec)}` : (reason ? ` · ${reason.slice(0, 200)}` : '')}`);
+    const user = await guild.client.users.fetch(rec.userId).catch(() => null);
+    if (!user) return;
+    const e = embed(guild, yes ? COLORS.green : COLORS.red)
+      .setTitle(yes ? '✅ Din inaktivitet är godkänd' : '❌ Din inaktivitet nekades')
+      .setDescription(yes
+        ? `Period: **${period(rec)}**\nVi ses när du är tillbaka!`
+        : `Period: ${period(rec)}${reason ? `\n\n**Svar från ledningen:** ${reason}` : ''}`);
+    await dm(user, { embeds: [e] });
+  };
+}
 
-  const g = db.guild(interaction.guild.id);
-  const rec = g.inactivity[idStr];
-  if (!isManager(interaction.member, g)) {
-    return interaction.reply({ content: '⛔ Bara ledningen kan godkänna eller neka.', flags: EPHEMERAL });
-  }
-  if (!rec) return interaction.reply({ content: 'Anmälan hittades inte.', flags: EPHEMERAL });
-  if (rec.status !== 'pending') {
-    return interaction.reply({ content: `Anmälan är redan hanterad (${STATUS[rec.status].text}).`, flags: EPHEMERAL });
+// inact:<vad>[:nummer][:u]
+async function handleButton(interaction) {
+  const [, action, ...rest] = interaction.customId.split(':');
+  const inPage = rest.at(-1) === 'u';
+  const { guild } = interaction;
+  switch (action) {
+    case 'open': return openForm(interaction, inPage);
+    case 'end': return handleBack(interaction, inPage);
+    case 'list': return handleList(interaction, inPage);
+    case 'cancel': return handleCancel(interaction, rest[0], inPage);
+    case 'mine': {
+      const p = minePayload(guild, interaction.user.id);
+      if (inPage) return interaction.update(p);
+      delete p.attachments;
+      return interaction.reply({ ...p, content: undefined, flags: EPHEMERAL });
+    }
+    case 'approve': case 'deny': break;
+    default: return null;
   }
 
+  const g = db.guild(guild.id);
+  const rec = g.inactivity[rest[0]];
+  if (!isManager(interaction.member, g)) return interaction.reply({ content: '⛔ Bara ledningen kan godkänna eller neka.', flags: EPHEMERAL });
+  const problem = closedWhy(rec);
+  if (problem) return interaction.reply({ content: problem, flags: EPHEMERAL });
+  const show = () => interaction.update({ embeds: [reviewEmbed(guild, rec)], components: [], allowedMentions: { parse: [] } });
   if (rec.to < t.todayStr()) {
     rec.status = 'expired';
     db.save();
-    return interaction.update({ embeds: [reviewEmbed(interaction.guild, rec)], components: [], allowedMentions: { parse: [] } });
-  }
-  if (action === 'approve') {
-    rec.status = 'approved';
-    rec.handledBy = interaction.user.id;
-    db.save();
-    await interaction.update({ embeds: [reviewEmbed(interaction.guild, rec)], components: [], allowedMentions: { parse: [] } });
-    await applyRoles(interaction.guild, g, rec);
-    await updatePanel(interaction.guild).catch(() => {});
-    await logInact(interaction.guild, COLORS.green, `✅ Inaktivitet #${rec.id} för <@${rec.userId}> **godkänd** av <@${rec.handledBy}> · ${t.prettyDate(rec.from)} – ${t.prettyDate(rec.to)}`);
-    const user = await interaction.client.users.fetch(rec.userId).catch(() => null);
-    if (user) {
-      await dm(user, { embeds: [embed(interaction.guild, COLORS.green)
-        .setTitle('✅ Din inaktivitet är godkänd')
-        .setDescription(`Period: **${t.prettyDate(rec.from)} – ${t.prettyDate(rec.to)}**\nVi ses när du är tillbaka!`)] });
-    }
-    return null;
+    return show();
   }
   if (action === 'deny') return interaction.showModal(denyModal(rec.id));
+  const after = decide(guild, rec, interaction.user, true);
+  await show();
+  await after();
   return null;
 }
 
 async function handleDenyReason(interaction) {
-  const id = interaction.customId.split(':')[2];
-  const g = db.guild(interaction.guild.id);
+  const { guild } = interaction;
+  const g = db.guild(guild.id);
   if (!isManager(interaction.member, g)) return interaction.reply({ content: '⛔ Bara ledningen kan neka.', flags: EPHEMERAL });
-  const rec = g.inactivity[id];
-  if (!rec || rec.status !== 'pending') {
-    return interaction.reply({ content: 'Anmälan är redan hanterad.', flags: EPHEMERAL });
-  }
-  rec.status = 'denied';
-  rec.handledBy = interaction.user.id;
-  rec.denyReason = interaction.fields.getTextInputValue('reason').trim() || null;
-  db.save();
-  const payload = { embeds: [reviewEmbed(interaction.guild, rec)], components: [], allowedMentions: { parse: [] } };
-  if (interaction.isFromMessage()) await interaction.update(payload);
+  const rec = g.inactivity[interaction.customId.split(':')[2]];
+  const problem = closedWhy(rec);
+  if (problem) return interaction.reply({ content: problem, flags: EPHEMERAL });
+  const after = decide(guild, rec, interaction.user, false, interaction.fields.getTextInputValue('reason').trim() || null);
+  if (interaction.isFromMessage()) await interaction.update({ embeds: [reviewEmbed(guild, rec)], components: [], allowedMentions: { parse: [] } });
   else await interaction.reply({ content: 'Nekad.', flags: EPHEMERAL });
-  await logInact(interaction.guild, COLORS.red, `❌ Inaktivitet #${rec.id} för <@${rec.userId}> **nekad** av <@${rec.handledBy}>${rec.denyReason ? ` · ${rec.denyReason.slice(0, 200)}` : ''}`);
-  const user = await interaction.client.users.fetch(rec.userId).catch(() => null);
-  if (user) {
-    await dm(user, { embeds: [embed(interaction.guild, COLORS.red)
-      .setTitle('❌ Din inaktivitet nekades')
-      .setDescription(`Period: ${t.prettyDate(rec.from)} – ${t.prettyDate(rec.to)}${rec.denyReason ? `\n\n**Svar från ledningen:** ${rec.denyReason}` : ''}`)] });
-  }
+  await after();
   return null;
 }
+
+// inact:modal[:u] och inact:denyreason:<nummer>
+const handleModal = (interaction) => (interaction.customId.startsWith('inact:denyreason:') ? handleDenyReason(interaction) : handleSubmit(interaction));
 
 // Körs varje minut: ge roll när perioden börjar, ta bort när den slutar
 async function tick(client) {
@@ -465,24 +518,14 @@ async function refreshReview(guild, g, rec) {
 
 async function handleSlash(interaction) {
   const sub = interaction.options.getSubcommand();
-  const g = db.guild(interaction.guild.id);
-  if (sub === 'anmäl') {
-    if (!g.config.inactivity?.reviewChannel) {
-      return interaction.reply({ content: 'Inaktivitet är inte inställt än. Be ledningen köra `/setup all`.', flags: EPHEMERAL });
-    }
-    return interaction.showModal(formModal());
-  }
-  if (sub === 'avsluta') {
-    await interaction.deferReply({ flags: EPHEMERAL });
-    const ended = await endEarly(interaction.guild, interaction.user.id, 'Avslutad av medlemmen');
-    return interaction.editReply(backPayload(ended));
-  }
+  if (sub === 'anmäl') return openForm(interaction);
+  if (sub === 'avsluta') return handleBack(interaction, false);
   if (sub === 'lista') return handleList(interaction);
   return null;
 }
 
-async function handleList(interaction) {
-  await interaction.deferReply({ flags: EPHEMERAL });
+async function handleList(interaction, inPage = false) {
+  if (inPage) await interaction.deferUpdate(); else await interaction.deferReply({ flags: EPHEMERAL });
   const g = db.guild(interaction.guild.id);
   const today = t.todayStr();
   const list = Object.values(g.inactivity)
@@ -493,7 +536,7 @@ async function handleList(interaction) {
   const line = (r) => `• <@${r.userId}> – ${t.prettyDate(r.from)} – ${t.prettyDate(r.to)}`;
   const pending = Object.values(g.inactivity).filter((r) => r.status === 'pending').length;
   const e = embed(interaction.guild, COLORS.gold)
-    .setTitle('📝 Inaktivitet')
+    .setTitle('📅 Inaktivitetskalender')
     .addFields(
       { name: `Inaktiva nu (${now.length})`, value: fit(now.map(line), 1024, 'Ingen') },
       { name: `Kommande (${later.length})`, value: fit(later.map(line), 1024, 'Ingen') },
@@ -506,9 +549,12 @@ async function handleList(interaction) {
     files.push(new AttachmentBuilder(png, { name: 'inaktivitet.png' }));
     e.setImage('attachment://inaktivitet.png');
   } catch (err) { console.warn('Kunde inte rita inaktivitetskalendern:', err.message); }
-  return interaction.editReply({ embeds: [e], files, allowedMentions: { parse: [] } });
+  return interaction.editReply({
+    content: null, embeds: [e], files, attachments: [], components: [buttons.row(buttons.button('apply', { add: 'u' })), buttons.tabs('away')], allowedMentions: { parse: [] },
+  });
 }
 
 module.exports = {
-  calendarImage, panelPayload, panelMessage, postPanel, updatePanel, handleButton, handleSubmit, handleDenyReason, handleList, handleSlash, tick, inactiveDuring, endEarly, onRejoin,
+  calendarImage, panelPayload, panelMessage, postPanel, updatePanel, handleButton, handleModal, handleSlash, tick, inactiveDuring, endEarly, onRejoin,
+  minePayload, reviewEmbed, closedWhy, refreshReview, decide, denyModal,
 };

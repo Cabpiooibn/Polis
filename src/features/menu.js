@@ -1,8 +1,11 @@
 // /inställningar – hela setupen med knappar och listor (perfekt på mobilen)
 const {
-  ActionRowBuilder, ButtonBuilder, ButtonStyle, ChannelSelectMenuBuilder, RoleSelectMenuBuilder,
+  ChannelSelectMenuBuilder, RoleSelectMenuBuilder,
   ChannelType, ModalBuilder, TextInputBuilder, TextInputStyle, LabelBuilder, PermissionFlagsBits,
 } = require('discord.js');
+const {
+  custom: btn, toggle, row, button, GREEN, BLUE, GRAY,
+} = require('../buttons');
 const db = require('../db');
 const look = require('../look');
 const {
@@ -23,22 +26,15 @@ const ok = (v) => (v ? '✅' : '⬜');
 function chSelect(guild, id, placeholder, current) {
   const s = new ChannelSelectMenuBuilder().setCustomId(id).setPlaceholder(placeholder).setChannelTypes(...TEXT).setMinValues(0).setMaxValues(1);
   if (current && guild.channels.cache.has(current)) s.setDefaultChannels(current);
-  return new ActionRowBuilder().addComponents(s);
+  return row(s);
 }
 function roleSelect(guild, id, placeholder, current, max = 1) {
   const s = new RoleSelectMenuBuilder().setCustomId(id).setPlaceholder(placeholder).setMinValues(0).setMaxValues(max);
   const cur = [...new Set([].concat(current || []))].filter((r) => r && guild.roles.cache.has(r)).slice(0, max);
   if (cur.length) s.setDefaultRoles(...cur);
-  return new ActionRowBuilder().addComponents(s);
-}
-function btn(id, label, emoji, style = ButtonStyle.Secondary, disabled = false) {
-  const b = new ButtonBuilder().setCustomId(id).setLabel(label).setStyle(style).setDisabled(disabled);
-  if (emoji) b.setEmoji(emoji);
-  return b;
+  return row(s);
 }
 const back = () => btn('menu:main', 'Tillbaka', '⬅️');
-// Av/på-knappar ser likadana ut överallt: grön när det är på
-const toggle = (id, label, on, emoji, disabled = false) => btn(id, `${label}: ${on ? 'På' : 'Av'}`, emoji, on ? ButtonStyle.Success : ButtonStyle.Secondary, disabled);
 function channelProblem(guild, channelId) {
   const channel = guild.channels.cache.get(channelId);
   if (!channel) return null;
@@ -83,15 +79,17 @@ function roleIssues(guild, c) {
 function mainView(guild, note = '') {
   const c = db.guild(guild.id).config;
   const has = (id) => Boolean(id && guild.channels.cache.has(id)); // kanalen finns kvar
+  // blå = inte inställt än, grå = klart
+  const part = (id, label, emoji, done) => btn(`menu:${id}`, label, emoji, done ? GRAY : BLUE);
   const e = embed(guild)
     .setTitle(`⚙️ Inställningar · ${look.brandName(guild)}`)
     .setDescription([
-      'Välj vad du vill ställa in. Allt sparas direkt.',
+      'Välj vad du vill ställa in. Allt sparas direkt. **Blå** knappar är inte klara än.',
       '',
       `${ok(has(c.duty?.panelChannel))} **🚓 Aktivitet:** tjänstepanel, logg, tjänstroll och tider`,
       `${ok(c.req?.role)} **🎯 Veckomål:** mål, rapport och påminnelser`,
       `${ok(has(c.inactivity?.reviewChannel))} **💤 Inaktivitet:** panel, ansökningar, logg och roll`,
-      `${ok(managerRoles(db.guild(guild.id)).length)} **👑 Ledning:** vilka roller som är ledning`,
+      `${ok(managerRoles(db.guild(guild.id)).length)} **👑 Ledningsroller:** vilka som är ledning`,
       `✅ **🎨 Utseende:** namn, färg, banner och logga`,
       `${ok(has(c.welcome?.channel) && !c.welcome?.disabled)} **👋 Välkomst:** meddelande, bildkort och startroll`,
       '',
@@ -103,9 +101,9 @@ function mainView(guild, note = '') {
   return {
     embeds: [e],
     components: [
-      new ActionRowBuilder().addComponents(btn('menu:duty', 'Aktivitet', '🚓', ButtonStyle.Primary), btn('menu:req', 'Veckomål', '🎯', ButtonStyle.Primary), btn('menu:inact', 'Inaktivitet', '💤', ButtonStyle.Primary)),
-      new ActionRowBuilder().addComponents(btn('menu:lead', 'Ledning', '👑', ButtonStyle.Primary), btn('menu:look', 'Utseende', '🎨', ButtonStyle.Primary), btn('menu:welcome', 'Välkomst', '👋', ButtonStyle.Primary)),
-      new ActionRowBuilder().addComponents(btn('menu:build', 'Fixa allt', '⚡', ButtonStyle.Success), btn('menu:close', 'Stäng', '✖️')),
+      row(part('duty', 'Aktivitet', '🚓', has(c.duty?.panelChannel)), part('req', 'Veckomål', '🎯', c.req?.role), part('inact', 'Inaktivitet', '💤', has(c.inactivity?.reviewChannel))),
+      row(part('lead', 'Ledningsroller', '👑', managerRoles(db.guild(guild.id)).length), part('look', 'Utseende', '🎨', true), part('welcome', 'Välkomst', '👋', has(c.welcome?.channel) && !c.welcome?.disabled)),
+      row(btn('menu:build', 'Fixa allt', '⚡', GREEN), button('leadBack', { label: 'Ledning' }), btn('menu:close', 'Stäng', '✖️')),
     ],
     files: [],
     attachments: [],
@@ -133,11 +131,11 @@ function dutyView(guild, note = '') {
       chSelect(guild, 'menu:set:duty.logChannel', '📊 Kanal för aktivitetsloggen', d.logChannel),
       roleSelect(guild, 'menu:set:duty.role', '🟢 Roll när man är i tjänst', d.role),
       chSelect(guild, 'menu:set:duty.remindChannel', '⏰ Kanal för påminnelsen att stämpla ut', d.remindChannel),
-      new ActionRowBuilder().addComponents(
-        btn('menu:act:dutyPanel', 'Lägg upp panelen', '📌', ButtonStyle.Success, !d.panelChannel),
+      row(
+        btn('menu:act:dutyPanel', 'Lägg upp panelen', '📌', GREEN, !d.panelChannel),
         btn('menu:act:dutyTimes', 'Ändra tider', '⏱️'),
         btn('menu:act:dutyRemind', 'Påminnelse', '⏰'),
-        btn('menu:act:dutyRemindNow', 'Testa påminnelse', '📣', ButtonStyle.Secondary, !(d.remindChannel || d.panelChannel)),
+        btn('menu:act:dutyRemindNow', 'Testa påminnelse', '📣', GRAY, !(d.remindChannel || d.panelChannel)),
         back(),
       ),
     ],
@@ -164,7 +162,7 @@ function reqView(guild, note = '') {
       roleSelect(guild, 'menu:set:req.role', '👮 Polisroll – vilka veckomålet gäller', r.role),
       chSelect(guild, 'menu:set:req.channel', '🏆 Kanal för veckorapporten', r.channel),
       chSelect(guild, 'menu:set:req.reminderChannel', '🔔 Kanal för påminnelser', r.reminderChannel),
-      new ActionRowBuilder().addComponents(btn('menu:act:reqHours', 'Ändra mål', '🎯', ButtonStyle.Primary), toggle('menu:act:reqRemind', 'Påminnelser', r.reminders, '🔔'), btn('menu:act:reqPanel', 'Panel', '📌', ButtonStyle.Success, !r.channel), btn('menu:act:reqSend', 'Skicka nu', '📤'), back()),
+      row(btn('menu:act:reqHours', 'Ändra mål', '🎯', BLUE), toggle('menu:act:reqRemind', 'Påminnelser', r.reminders, '🔔'), btn('menu:act:reqPanel', 'Panel', '📌', GREEN, !r.channel), btn('menu:act:reqSend', 'Skicka nu', '📤'), back()),
     ],
   };
 }
@@ -189,8 +187,8 @@ function inactView(guild, note = '') {
       chSelect(guild, 'menu:set:inactivity.reviewChannel', '📥 Kanal där ledningen godkänner', i.reviewChannel),
       chSelect(guild, 'menu:set:inactivity.logChannel', '💤 Kanal för inaktivitetsloggen', i.logChannel),
       roleSelect(guild, 'menu:set:inactivity.role', '💤 Roll under inaktivitet', i.role),
-      new ActionRowBuilder().addComponents(
-        btn('menu:act:inactPanel', 'Lägg upp panelen', '📌', ButtonStyle.Success, !i.panelChannel || !i.reviewChannel),
+      row(
+        btn('menu:act:inactPanel', 'Lägg upp panelen', '📌', GREEN, !i.panelChannel || !i.reviewChannel),
         toggle('menu:act:inactWarn', 'Varna inaktiva', i.warn !== false, '🚨'),
         btn('menu:act:inactList', 'Visa inaktiva', '📋'),
         back(),
@@ -210,7 +208,7 @@ function leadView(guild, note = '') {
       'Ledningen kan godkänna inaktivitet, justera tid, stämpla ut andra och se rapporter. Du kan välja upp till 5 roller.',
       note ? `\n${note}` : '',
     ].join('\n'));
-  return { embeds: [e], components: [roleSelect(guild, 'menu:set:managerRoles', '👑 Välj ledningsroller', roles, 5), new ActionRowBuilder().addComponents(back())] };
+  return { embeds: [e], components: [roleSelect(guild, 'menu:set:managerRoles', '👑 Välj ledningsroller', roles, 5), row(back())] };
 }
 
 function lookView(guild, note = '') {
@@ -231,8 +229,8 @@ function lookView(guild, note = '') {
     files: brand.files,
     attachments: [],
     components: [
-      new ActionRowBuilder().addComponents(btn('menu:act:lookEdit', 'Namn & färg', '✏️', ButtonStyle.Primary), toggle('menu:act:lookBanner', 'Banner', l.banner, '🖼️'), toggle('menu:act:lookLogo', 'Logga', l.logo, '🛡️')),
-      new ActionRowBuilder().addComponents(btn('menu:act:lookReset', 'Återställ IceBear', '↩️'), btn('menu:act:lookApply', 'Uppdatera panelerna', '🔄', ButtonStyle.Success), back()),
+      row(btn('menu:act:lookEdit', 'Namn & färg', '✏️', BLUE), toggle('menu:act:lookBanner', 'Banner', l.banner, '🖼️'), toggle('menu:act:lookLogo', 'Logga', l.logo, '🛡️')),
+      row(btn('menu:act:lookReset', 'Återställ IceBear', '↩️'), btn('menu:act:lookApply', 'Uppdatera panelerna', '🔄', GREEN), back()),
     ],
   };
 }
@@ -252,7 +250,7 @@ function welcomeView(guild, note = '') {
     components: [
       chSelect(guild, 'menu:set:welcome.channel', '👋 Kanal för välkomstmeddelanden', w.channel),
       roleSelect(guild, 'menu:set:welcome.role', '🎟️ Startroll för nya medlemmar', w.role),
-      new ActionRowBuilder().addComponents(btn('menu:act:welcomeText', 'Ändra text', '✏️'), toggle('menu:act:welcomeToggle', 'Välkomst', Boolean(w.channel && !w.disabled), '👋', !w.channel), toggle('menu:act:welcomeImage', 'Bild', w.image !== false, '🖼️'), btn('menu:act:welcomeTest', 'Testa', '🧪', ButtonStyle.Success, !w.channel), back()),
+      row(btn('menu:act:welcomeText', 'Ändra text', '✏️'), toggle('menu:act:welcomeToggle', 'Välkomst', Boolean(w.channel && !w.disabled), '👋', !w.channel), toggle('menu:act:welcomeImage', 'Bild', w.image !== false, '🖼️'), btn('menu:act:welcomeTest', 'Testa', '🧪', GREEN, !w.channel), back()),
     ],
   };
 }
@@ -505,7 +503,9 @@ function refreshPanels(guild) {
 }
 
 function withAttachments(v) {
-  return { files: [], attachments: [], ...v };
+  return {
+    content: null, files: [], attachments: [], ...v,
+  };
 }
 
 async function handleModal(interaction) {

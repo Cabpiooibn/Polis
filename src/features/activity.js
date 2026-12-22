@@ -1,7 +1,6 @@
 // Aktivitetssystemet: stämpla in/ut, "Är du kvar?", livepanel, statistik och topplistor
-const {
-  ActionRowBuilder, ButtonBuilder, ButtonStyle, AttachmentBuilder, PermissionFlagsBits,
-} = require('discord.js');
+const { AttachmentBuilder, PermissionFlagsBits } = require('discord.js');
+const buttons = require('../buttons');
 const look = require('../look');
 const charts = require('../charts');
 const cards = require('../cards');
@@ -9,7 +8,7 @@ const db = require('../db');
 const t = require('../time');
 const {
   COLORS, EPHEMERAL, embed, addRole, removeRole, fetchMember, isManager, bar, fit, fetchTextChannel, removeOldPanels,
-  roleProblem, sendFirst, ensureBotAccess, quickButtons, queueRole, inOrder, fetchAllMembers, sendLog, inParallel,
+  roleProblem, sendFirst, ensureBotAccess, queueRole, inOrder, fetchAllMembers, sendLog, inParallel,
 } = require('../util');
 
 const DEFAULTS = { checkHours: 4, maxHours: 12, remindEvery: 2 };
@@ -331,27 +330,12 @@ async function clockOut(guild, userId, {
   };
 }
 
-// ---------- Knappar i svaren ----------
-// Varje svar har egna knappar: i tjänst → [Gå ur tjänst], ur tjänst → [Gå i tjänst], plus [Min tid] och [Mina pass].
-// ":u" sist i knappens id = byt ut samma (privata) meddelande i stället för att skicka ett nytt.
-
-function myButtons(g, userId, current = null) {
-  const toggle = g.duty[userId]
-    ? new ButtonBuilder().setCustomId('duty:out:u').setLabel('Gå ur tjänst').setEmoji('🔴').setStyle(ButtonStyle.Danger)
-    : new ButtonBuilder().setCustomId('duty:in:u').setLabel('Gå i tjänst').setEmoji('🟢').setStyle(ButtonStyle.Success);
-  return [new ActionRowBuilder().addComponents(
-    toggle,
-    new ButtonBuilder().setCustomId('duty:me:u').setLabel(current === 'me' ? 'Uppdatera' : 'Min tid')
-      .setEmoji(current === 'me' ? '🔄' : '📊').setStyle(ButtonStyle.Primary),
-    new ButtonBuilder().setCustomId('duty:hist:u').setLabel('Mina pass').setEmoji('🗂️').setStyle(ButtonStyle.Secondary)
-      .setDisabled(current === 'hist'),
-  )];
-}
+// ---------- Svaren ----------
 
 // Svara direkt med texten och knapparna; ev. varningar (t.ex. om rollen) kommer efteråt
 async function answer(interaction, r, { update = false } = {}) {
   const g = db.guild(interaction.guild.id);
-  const components = myButtons(g, interaction.user.id);
+  const components = buttons.myPage(g, interaction.user.id);
   if (update) await interaction.update({ content: r.text, embeds: [], attachments: [], components });
   else await interaction.reply({ content: r.text, components, flags: EPHEMERAL });
   const extra = r.after ? await r.after.catch((err) => { console.warn('Efter stämpling:', err.message); return null; }) : null;
@@ -360,13 +344,8 @@ async function answer(interaction, r, { update = false } = {}) {
 
 // ---------- "Är du kvar?" ----------
 
-function checkButtons(guildId, userId, inGuild) {
-  const suffix = inGuild ? `:${userId}` : '';
-  return new ActionRowBuilder().addComponents(
-    new ButtonBuilder().setCustomId(`still:yes:${guildId}${suffix}`).setLabel('Jag är kvar').setEmoji('✅').setStyle(ButtonStyle.Success),
-    new ButtonBuilder().setCustomId(`still:out:${guildId}${suffix}`).setLabel('Stämpla ut').setEmoji('🔴').setStyle(ButtonStyle.Danger),
-  );
-}
+// who = servern, och personen om frågan ligger i en kanal (så att ingen annan kan svara)
+const checkButtons = (who) => buttons.row(buttons.button('stay', { add: who }), buttons.button('leave', { add: who }));
 
 async function sendCheck(guild, g, userId) {
   const d = g.duty[userId];
@@ -376,13 +355,13 @@ async function sendCheck(guild, g, userId) {
     .setDescription(`Du har varit i tjänst i **${t.formatDuration(effective(d))}** i ${guild.name}.\nSvara inom **${CHECK_REPLY_MIN} min**, annars stämplas du ut automatiskt (tiden räknas fram till nu).`);
   let msg = null; let channelId = null; let viaDm = false;
   if (member) {
-    msg = await member.send({ embeds: [e], components: [checkButtons(guild.id, userId, false)] }).catch(() => null);
+    msg = await member.send({ embeds: [e], components: [checkButtons(guild.id)] }).catch(() => null);
     if (msg) { channelId = msg.channelId; viaDm = true; }
   }
   if (!msg) {
     // Stängda DM: fråga i tjänstekanalen, som poliserna ser (loggen ser bara ledningen)
     const sent = await sendFirst(guild, [cfg(g).panelChannel, cfg(g).logChannel], {
-      content: `<@${userId}>`, embeds: [e], components: [checkButtons(guild.id, userId, true)], allowedMentions: { users: [userId] },
+      content: `<@${userId}>`, embeds: [e], components: [checkButtons(`${guild.id}:${userId}`)], allowedMentions: { users: [userId] },
     });
     msg = sent.msg;
     channelId = sent.channelId;
@@ -439,22 +418,10 @@ async function handleStill(interaction) {
 
 // ---------- Livepanel ----------
 
-// Panelen: [Gå i tjänst] [Gå ur tjänst] på första raden, [Min tid] [Topplista] [Statistik] på andra
-function panelButtons() {
-  return [
-    new ActionRowBuilder().addComponents(
-      new ButtonBuilder().setCustomId('duty:in').setLabel('Gå i tjänst').setEmoji('🟢').setStyle(ButtonStyle.Success),
-      new ButtonBuilder().setCustomId('duty:out').setLabel('Gå ur tjänst').setEmoji('🔴').setStyle(ButtonStyle.Danger),
-    ),
-    new ActionRowBuilder().addComponents(
-      new ButtonBuilder().setCustomId('duty:me').setLabel('Min tid').setEmoji('📊').setStyle(ButtonStyle.Primary),
-      new ButtonBuilder().setCustomId('duty:top').setLabel('Topplista').setEmoji('🏆').setStyle(ButtonStyle.Secondary),
-      new ButtonBuilder().setCustomId('duty:stats').setLabel('Statistik').setEmoji('📈').setStyle(ButtonStyle.Secondary),
-    ),
-  ];
-}
-
-const HOW_TO = 'Tryck **Gå i tjänst** när passet börjar och **Gå ur tjänst** när du slutar.';
+const HOW_TO = [
+  'Tryck **Gå i tjänst** när passet börjar och **Gå ur tjänst** när du slutar.',
+  '👤 **Min sida** visar din tid, dina pass och din inaktivitet.',
+].join('\n');
 
 // Text-panel (används om bilden inte går att rita)
 function textPanel(guild) {
@@ -480,7 +447,7 @@ function textPanel(guild) {
     .setFooter({ text: `${look.brandName(guild)} · uppdateras automatiskt`, iconURL: guild.iconURL() ?? undefined });
   if (brand.thumb) e.setThumbnail(brand.thumb);
   if (r.hours) e.addFields({ name: '🎯 Personligt veckomål', value: `${r.hours} h per person · nollställs måndag 00:00` });
-  return { embeds: [...brand.topEmbeds, e], components: panelButtons(), files: brand.files, allowedMentions: { parse: [] } };
+  return { embeds: [...brand.topEmbeds, e], components: buttons.dutyPanel(), files: brand.files, allowedMentions: { parse: [] } };
 }
 
 // Livepanelen som bild: vem som är i tjänst, veckans tid och topp 3
@@ -529,7 +496,7 @@ async function panelPayload(guild) {
       .setImage('attachment://tjanstepanel.png')
       .setFooter({ text: `${look.brandName(guild)} · uppdateras automatiskt`, iconURL: guild.iconURL() ?? undefined });
     return {
-      embeds: [e], components: panelButtons(), files: [new AttachmentBuilder(png, { name: 'tjanstepanel.png' })], allowedMentions: { parse: [] },
+      embeds: [e], components: buttons.dutyPanel(), files: [new AttachmentBuilder(png, { name: 'tjanstepanel.png' })], allowedMentions: { parse: [] },
     };
   } catch (err) {
     console.warn('Kunde inte rita tjänstepanelen:', err.message);
@@ -702,8 +669,6 @@ function statsEmbed(guild, user) {
   return e;
 }
 
-const PERIODS = { vecka: 'Denna vecka', forra: 'Förra veckan', totalt: 'Totalt' };
-
 function leaderboardText(guild, period = 'vecka', viewerId = null) {
   const g = db.guild(guild.id);
   const rows = ranking(g, period);
@@ -716,15 +681,6 @@ function leaderboardText(guild, period = 'vecka', viewerId = null) {
 function periodTitle(period) {
   const wk = period === 'forra' ? t.prevWeekKey() : t.weekKey();
   return period === 'totalt' ? 'Topplista · totalt' : `Topplista · vecka ${t.weekNumber(wk)}`;
-}
-
-function periodButtons(period) {
-  return new ActionRowBuilder().addComponents(
-    ...Object.entries(PERIODS).map(([key, label]) => new ButtonBuilder()
-      .setCustomId(`lb:${key}`).setLabel(label).setEmoji({ vecka: '📅', forra: '⏮️', totalt: '🏆' }[key])
-      .setStyle(key === period ? ButtonStyle.Primary : ButtonStyle.Secondary)
-      .setDisabled(key === period)),
-  );
 }
 
 async function leaderboardImage(guild, period, viewerId = null, limit = 10) {
@@ -753,11 +709,11 @@ async function leaderboardPayload(guild, period = 'vecka', viewerId = null) {
     const png = await leaderboardImage(guild, period, viewerId);
     e.setImage('attachment://topplista.png')
       .setDescription(pos >= 0 ? `Din placering: **#${pos + 1}** av ${rows.length} · ${t.formatDuration(rows[pos].ms)}` : (rows.length ? 'Du har ingen tid under perioden ännu.' : 'Ingen har stämplat in under perioden ännu.'));
-    return { embeds: [e], files: [new AttachmentBuilder(png, { name: 'topplista.png' })], attachments: [], components: [periodButtons(period)], allowedMentions: { parse: [] } };
+    return { embeds: [e], files: [new AttachmentBuilder(png, { name: 'topplista.png' })], attachments: [], components: buttons.topPage(period), allowedMentions: { parse: [] } };
   } catch (err) {
     console.warn('Kunde inte rita topplista:', err.message);
     e.setDescription(lines.length ? lines.join('\n') : 'Ingen har stämplat in under perioden ännu.');
-    return { embeds: [e], files: [], attachments: [], components: [periodButtons(period)], allowedMentions: { parse: [] } };
+    return { embeds: [e], files: [], attachments: [], components: buttons.topPage(period), allowedMentions: { parse: [] } };
   }
 }
 
@@ -808,7 +764,7 @@ async function sendOutReminder(guild, g) {
   }
   const text = `${(c.remindText || REMIND_TEXT).trim()}${role ? ` ${role}` : ''}`;
   const res = await sendFirst(guild, [channelId], {
-    content: text.slice(0, 2000), components: [quickButtons('out', 'me')], allowedMentions: { roles: role ? [role.id] : [] },
+    content: text.slice(0, 2000), components: [buttons.quick('out', 'page')], allowedMentions: { roles: role ? [role.id] : [] },
   });
   if (opened) await role.setMentionable(false, 'IBRP Polisbot: påminnelsen är skickad').catch(() => {});
   if (!res.msg) {
@@ -970,56 +926,62 @@ async function notify(guild, userId, text) {
 
 // ---------- Interaktioner ----------
 
-// "Min tid" med knappar (update = byt ut samma meddelande)
-async function showMe(interaction, update) {
-  const g = db.guild(interaction.guild.id);
+// Varje flik på Min sida. update = knappen sitter i ett privat svar, så samma meddelande byts ut (annars kommer ett nytt).
+// Discord får svar direkt, sedan ritas bilden.
+async function showPage(interaction, update, build) {
   if (update) await interaction.deferUpdate(); else await interaction.deferReply({ flags: EPHEMERAL });
-  const p = await statsPayload(interaction.guild, interaction.member);
-  return interaction.editReply({ content: null, ...p, components: myButtons(g, interaction.user.id, 'me') });
+  return interaction.editReply({
+    content: null, files: [], attachments: [], allowedMentions: { parse: [] }, ...(await build(interaction.guild, db.guild(interaction.guild.id))),
+  });
 }
 
-// "Mina pass": de senaste 20 passen + summering
-async function showHistory(interaction, update) {
+// Min tid: tjänstekortet
+const showMe = (interaction, update) => showPage(interaction, update, async (guild, g) => ({
+  ...(await statsPayload(guild, interaction.member)), components: buttons.myPage(g, interaction.user.id, 'me'),
+}));
+
+// Topplistan och statistiken delar flikrad
+const showTop = (interaction, update, tab = 'vecka') => showPage(interaction, update, (guild) => (tab === 'stats'
+  ? require('./stats').payload(guild)
+  : leaderboardPayload(guild, tab, interaction.user.id)));
+
+// Mina pass: de senaste 20 passen och summeringen. Ingen bild, så den visas direkt.
+function showHistory(interaction, update) {
   const g = db.guild(interaction.guild.id);
-  const e = historyEmbed(interaction.guild, interaction.member);
-  const payload = { content: null, embeds: [e], components: myButtons(g, interaction.user.id, 'hist'), allowedMentions: { parse: [] } };
+  const payload = {
+    content: null, embeds: [historyEmbed(interaction.guild, interaction.member)], components: buttons.myPage(g, interaction.user.id, 'hist'), allowedMentions: { parse: [] },
+  };
   if (update) return interaction.update({ ...payload, attachments: [] });
   return interaction.reply({ ...payload, flags: EPHEMERAL });
 }
 
+// duty:<vad>[:u]
 async function handleButton(interaction) {
   const [, action, flag] = interaction.customId.split(':');
-  const update = flag === 'u'; // knappen sitter i ett privat svar – byt ut det
+  const update = flag === 'u';
   const { guild } = interaction;
-  const uid = interaction.user.id;
   switch (action) {
     case 'in': return answer(interaction, await clockIn(guild, interaction.member, { fast: true }), { update });
-    case 'out': return answer(interaction, await clockOut(guild, uid, { fast: true }), { update });
+    case 'out': return answer(interaction, await clockOut(guild, interaction.user.id, { fast: true }), { update });
     case 'me': return showMe(interaction, update);
     case 'hist': return showHistory(interaction, update);
-    case 'top':
-      await interaction.deferReply({ flags: EPHEMERAL });
-      return interaction.editReply(await leaderboardPayload(guild, 'vecka', uid));
-    case 'stats':
-      await interaction.deferReply({ flags: EPHEMERAL });
-      return interaction.editReply(await require('./stats').payload(guild));
+    case 'top': return showTop(interaction, update);
+    case 'stats': return showTop(interaction, update, 'stats'); // under gamla rapporter
     // knappar från äldre versioner (enheter och paus finns inte längre)
-    case 'go': case 'goselect':
-      return answer(interaction, await clockIn(guild, interaction.member, { fast: true }));
-    case 'unit':
-      return answer(interaction, await clockIn(guild, interaction.member, { fast: true }), { update: true });
+    case 'go': case 'goselect': return answer(interaction, await clockIn(guild, interaction.member, { fast: true }));
+    case 'unit': return answer(interaction, await clockIn(guild, interaction.member, { fast: true }), { update: true });
     case 'pause':
-      return interaction.reply({ content: 'Paus finns inte längre. Gå ur tjänst när du slutar och i tjänst igen när du är tillbaka.', components: myButtons(db.guild(guild.id), uid), flags: EPHEMERAL });
+      return interaction.reply({
+        content: 'Paus finns inte längre. Gå ur tjänst när du slutar och i tjänst igen när du är tillbaka.', components: buttons.myPage(db.guild(guild.id), interaction.user.id), flags: EPHEMERAL,
+      });
     default: return null;
   }
 }
 
-// Topplistans flikar (lb:vecka / lb:forra / lb:totalt)
+// lb:vecka / lb:forra / lb:totalt / lb:stats
 async function handleLeaderboardButton(interaction) {
-  const period = interaction.customId.split(':')[1];
-  if (!PERIODS[period]) return null;
-  await interaction.deferUpdate();
-  return interaction.editReply(await leaderboardPayload(interaction.guild, period, interaction.user.id));
+  const tab = interaction.customId.split(':')[1];
+  return ['vecka', 'forra', 'totalt', 'stats'].includes(tab) ? showTop(interaction, true, tab) : null;
 }
 
 async function handleTjanst(interaction) {
@@ -1033,25 +995,31 @@ async function handleTjanst(interaction) {
   return null;
 }
 
+// Ledningen lägger till eller drar av minuter den här veckan. Returnerar texten att svara med.
+async function adjustMinutes(guild, by, userId, minutes, why) {
+  const g = db.guild(guild.id);
+  const done = Math.round(adjust(g, userId, minutes * 60000) / 60000);
+  db.save();
+  schedulePanel(guild);
+  const sign = done > 0 ? '+' : '';
+  const capped = done !== minutes ? ` (det fanns bara ${-done} min att ta bort den här veckan)` : '';
+  await log(guild, g, COLORS.gold, `✏️ ${by} justerade <@${userId}>s tid med **${sign}${done} min** (vecka ${t.weekNumber(t.weekKey())}).\nAnledning: ${why}`);
+  return `✅ <@${userId}> fick **${sign}${done} min** denna vecka${capped}.`;
+}
+
 async function handleAktivitet(interaction, report) {
   const g = db.guild(interaction.guild.id);
   const sub = interaction.options.getSubcommand();
   const { guild } = interaction;
 
-  if (sub === 'topplista') {
-    const period = interaction.options.getString('period') ?? 'vecka';
-    await interaction.deferReply({ flags: EPHEMERAL });
-    return interaction.editReply(await leaderboardPayload(guild, period, interaction.user.id));
-  }
-  if (sub === 'statistik') {
-    await interaction.deferReply({ flags: EPHEMERAL });
-    return interaction.editReply(await require('./stats').payload(guild));
-  }
+  if (sub === 'topplista') return showTop(interaction, false, interaction.options.getString('period') ?? 'vecka');
+  if (sub === 'statistik') return showTop(interaction, false, 'stats');
   if (sub === 'person') {
     const user = interaction.options.getUser('medlem');
-    await interaction.deferReply({ flags: EPHEMERAL }); // svara Discord inom 3 s, sedan hämta
-    const member = (await fetchMember(guild, user.id)) ?? user;
-    return interaction.editReply(await statsPayload(guild, member));
+    // ledningen får knapparna för att ändra tid och pass direkt
+    return showPage(interaction, false, async () => (isManager(interaction.member, g)
+      ? require('./lead').personPayload(guild, user.id, '', user)
+      : statsPayload(guild, (await fetchMember(guild, user.id)) ?? user)));
   }
 
   if (!isManager(interaction.member, g)) {
@@ -1080,13 +1048,7 @@ async function handleAktivitet(interaction, report) {
     const minutes = interaction.options.getInteger('minuter');
     const why = interaction.options.getString('anledning') ?? 'Ingen anledning angiven';
     await interaction.deferReply({ flags: EPHEMERAL });
-    const done = Math.round(adjust(g, user.id, minutes * 60000) / 60000);
-    db.save();
-    const sign = done > 0 ? '+' : '';
-    const capped = done !== minutes ? ` (det fanns bara ${-done} min att ta bort den här veckan)` : '';
-    await log(guild, g, COLORS.gold, `✏️ ${interaction.user} justerade <@${user.id}>s tid med **${sign}${done} min** (vecka ${t.weekNumber(t.weekKey())}).\nAnledning: ${why}`);
-    schedulePanel(guild);
-    return interaction.editReply({ content: `✅ <@${user.id}> fick **${sign}${done} min** denna vecka${capped}.`, allowedMentions: { parse: [] } });
+    return interaction.editReply({ content: await adjustMinutes(guild, interaction.user, user.id, minutes, why), allowedMentions: { parse: [] } });
   }
   if (sub === 'lägg-till-pass') return require('./passes').handleAddSlash(interaction);
   if (sub === 'stämpla-ut') {
@@ -1100,7 +1062,7 @@ async function handleAktivitet(interaction, report) {
 
 module.exports = {
   DEFAULTS, H, cfg, effective, ranking, teamTotal, weekMs, monthMs, streak, userStats, record, unrecord, adjust, log, historyEmbed,
-  clockIn, clockOut, ensureDutyRole, panelButtons, myButtons, panelPayload, postPanel, updatePanel, schedulePanel,
+  clockIn, clockOut, ensureDutyRole, adjustMinutes, statusEmbed, panelPayload, postPanel, updatePanel, schedulePanel,
   statsEmbed, statsPayload, dayHours, leaderboardPayload, leaderboardImage, tick, handleButton, handleLeaderboardButton, handleStill,
   handleTjanst, handleAktivitet, sendCheck, sendOutReminder, remindTick, REMIND_TEXT, moveRole, syncLeft, setOnlineSince,
 };

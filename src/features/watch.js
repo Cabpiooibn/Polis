@@ -1,9 +1,10 @@
 // Varningar för inaktiva: poliser som inte varit i tjänst på X dagar får en påminnelse i DM
 // och ledningen får en lista i inaktivitetsloggen. Körs en gång om dagen kl. 12:00.
+const buttons = require('../buttons');
 const db = require('../db');
 const t = require('../time');
 const {
-  COLORS, embed, sendFirst, fit, quickButtons, fetchAllMembers, inParallel, inactivityByUser,
+  COLORS, embed, sendFirst, fit, fetchAllMembers, inParallel, inactivityByUser,
 } = require('../util');
 
 const CHECK_HOUR = 12;
@@ -75,9 +76,10 @@ async function scan(guild) {
 const lastSeen = (r) => (r.lastOut ? `senast i tjänst <t:${t.unix(r.lastOut)}:R>` : `aldrig i tjänst (räknat från <t:${t.unix(r.since)}:d>)`);
 
 // /aktivitet inaktiva
-async function listPayload(guild) {
+// known: listan om den redan är uträknad
+async function listPayload(guild, known) {
   const g = db.guild(guild.id);
-  const res = await scan(guild);
+  const res = known === undefined ? await scan(guild) : known;
   if (!res) {
     return { content: '❌ Ingen polisroll är vald. Välj den under 🎯 **Veckomål** i `/inställningar` (eller kör `/setup all polisroll:`).', embeds: [], files: [] };
   }
@@ -121,8 +123,8 @@ async function check(guild) {
       embeds: [embed(guild, COLORS.red)
         .setTitle(`🚨 ${results.length} ${results.length === 1 ? 'polis har' : 'poliser har'} inte varit i tjänst på ${res.limit}+ dagar`)
         .setDescription(fit(results.map((r) => `<@${r.id}> · **${r.days} dagar** · ${lastSeen(r)} · ${r.dm ? '📩 påmind i DM' : '❌ DM stängda'}`), 3800))
-        .setFooter({ text: 'Hela listan: /aktivitet inaktiva' })],
-      components: [quickButtons('inactive')],
+        .setFooter({ text: 'Hela listan: tryck på knappen, eller 👑 Ledning › 🚨 Inaktiva' })],
+      components: [buttons.quick('showInactive', 'lead')],
       allowedMentions: { parse: [] },
     });
   }

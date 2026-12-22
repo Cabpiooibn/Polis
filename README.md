@@ -1,13 +1,24 @@
 # 🚓 IBRP Polisbot
 
-Discord-bot för polisen: tjänstetid, veckomål, rapporter och inaktivitet. Allt ställs in med **`/inställningar`** (knappar och listor som funkar bra på mobilen). Du behöver aldrig ändra i koden.
+Discord-bot för polisen: tjänstetid, veckomål, rapporter och inaktivitet. Allt sköts med knappar som funkar bra på mobilen. Du behöver aldrig ändra i koden.
 
 ## Så funkar den
 
+### Knapparna
+| Knapp i tjänstepanelen | Vad den gör |
+|---|---|
+| 🟢 **Gå i tjänst** / 🔴 **Gå ur tjänst** | Stämplar in och ut |
+| 👤 **Min sida** | Din tid, dina pass, din inaktivitet och topplistan. Flikarna byts i samma meddelande. |
+| 🏆 **Topplista** | Denna vecka, förra veckan, totalt och statistik |
+| 💤 **Inaktivitet** | Anmäl att du är borta, ta tillbaka en anmälan, kalendern |
+| 👑 **Ledning** | Allt ledningen behöver (bara för ledningen) |
+
+Färgerna betyder samma sak överallt: **grön** = börja eller godkänn, **röd** = sluta eller ta bort, **blå** = fliken du är på. Under Ledning och i inställningarna är **blå** det som behöver ses över. Ett dubbeltryck räknas som ett tryck.
+
 ### Tjänst
-- I **tjänstepanelen** finns **🟢 Gå i tjänst**, **🔴 Gå ur tjänst**, **📊 Min tid**, **🏆 Topplista** och **📈 Statistik**. Panelen är en bild som uppdateras av sig själv och visar vem som är i tjänst, veckans tid mot lagmålet och veckans topp 3.
+- **Tjänstepanelen** är en bild som uppdateras av sig själv och visar vem som är i tjänst, veckans tid mot lagmålet och veckans topp 3.
 - Är en polisroll vald kan bara de med polisrollen (och ledningen) gå i tjänst.
-- Den som går i tjänst får rollen **I Tjänst** och ett privat svar med knapparna Gå ur tjänst, Min tid och Mina pass.
+- Den som går i tjänst får rollen **I Tjänst** och ett privat svar med Gå ur tjänst och flikarna på Min sida.
 - Efter 4 h frågar boten i DM om man är kvar. Svarar man inte inom 15 min stämplas man ut och tiden räknas fram till frågan. Har man stängda DM kommer frågan i tjänstekanalen. Ett pass kan vara max 12 h.
 - Var 2:a timme pingas @I Tjänst med en påminnelse att stämpla ut.
 - Lämnar någon servern mitt i ett pass stämplas hen ut direkt.
@@ -20,13 +31,18 @@ Discord-bot för polisen: tjänstetid, veckomål, rapporter och inaktivitet. All
 - Valfritt: DM på fredagar kl. 18 till de som ligger efter med veckomålet.
 
 ### Inaktivitet
-- I inaktivitetspanelen finns **📝 Anmäl inaktivitet**, **👋 Jag är tillbaka** och **📅 Kalender** (vem som är borta de kommande veckorna).
-- Ledningen godkänner eller nekar i granskningskanalen och ser personens tid de senaste 4 veckorna. Svaret skickas i DM.
+- I inaktivitetspanelen finns **📝 Anmäl inaktivitet**, **👋 Jag är tillbaka**, **🗒️ Mina anmälningar** och **📅 Kalender** (vem som är borta de kommande veckorna).
+- Ledningen godkänner eller nekar i granskningskanalen eller under 👑 Ledning › 📥 Anmälningar, och ser personens tid de senaste 4 veckorna. Svaret skickas i DM.
 - Rollen **Inaktiv** ges när perioden börjar och tas bort när den slutar. Den som är inaktiv räknas inte som att ha missat veckomålet.
 - Går man i tjänst avslutas inaktiviteten automatiskt.
 - Den som inte varit i tjänst på 14 dagar utan anmälan får en påminnelse i DM, och ledningen får en lista. Boten räknar bara från den dag den lades till, så ingen flaggas direkt.
 
 ### För ledningen
+Tryck **👑 Ledning** i tjänstepanelen eller skriv **`/ledning`**:
+- **Välj en polis** i listan: stämpla ut, lägg till pass, justera tid, se och ta bort pass, avsluta inaktivitet.
+- **🚓 I tjänst**, **📥 Anmälningar**, **🚨 Inaktiva**, **📊 Veckorapport** (visa eller skicka) och **⚙️ Inställningar**. Är knappen blå finns det något att titta på.
+
+Samma saker går med kommandon:
 - `/aktivitet lägg-till-pass` lägger in ett pass för någon som glömt stämpla in, t.ex. **igår 18:00–21:30**. Slutar passet efter midnatt skriver du bara sluttiden. Högst 60 dagar bakåt, går att ångra och märks med ✏️.
 - `/aktivitet historik` visar någons pass. Där kan du också lägga till eller ta bort pass.
 - `/aktivitet justera` lägger till eller drar av minuter, `/aktivitet stämpla-ut` stämplar ut någon som glömt.
@@ -36,7 +52,7 @@ Discord-bot för polisen: tjänstetid, veckomål, rapporter och inaktivitet. All
 
 **Alla:** `/tjänst in`, `ut`, `status`, `min-tid` · `/aktivitet topplista`, `statistik`, `person` · `/inaktivitet anmäl`, `avsluta`, `lista`
 
-**Ledningen:** `/inställningar` · `/setup all`, `visa`, `utseende` · `/aktivitet rapport`, `inaktiva`, `historik`, `lägg-till-pass`, `justera`, `stämpla-ut` · `/uppdatera`
+**Ledningen:** `/ledning` · `/inställningar` · `/setup all`, `visa`, `utseende` · `/aktivitet rapport`, `inaktiva`, `historik`, `lägg-till-pass`, `justera`, `stämpla-ut` · `/uppdatera`
 
 **En sak i taget:** `/setup tjänstekanal`, `inaktivitetskanal`, `granskningskanal`, `rapportkanal`, `aktivitetslogg`, `inaktivitetslogg`, `påminnelsekanal`, `välkomstkanal`, `polisroll`, `ledningsroll`, `tjänstroll`, `inaktivroll` och `veckomål`. Panelerna läggs upp direkt i kanalen du väljer.
 

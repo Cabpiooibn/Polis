@@ -1,7 +1,8 @@
 // Skapar bara loggkanalerna och kopplar dem till boten. Inga roller och inga andra kanaler.
 const {
-  ChannelType, PermissionFlagsBits: P, ActionRowBuilder, ButtonBuilder, ButtonStyle, OverwriteType,
+  ChannelType, PermissionFlagsBits: P, OverwriteType,
 } = require('discord.js');
+const buttons = require('../buttons');
 const db = require('../db');
 const {
   embed, COLORS, managerRoles, inOrder, categoryOk, allowedOverwrites,
@@ -50,10 +51,7 @@ function previewPayload(guild) {
       `Nya kanaler hamnar i kategorin **${CATEGORY}**, som bara ${leaders.length ? leaders.map((r) => `<@&${r}>`).join(' ') : 'admins'} och boten ser.`,
       leaders.length ? '' : 'ℹ️ Välj ledningsroller under 👑 Ledning först om ledningen ska se loggarna.',
     ].join('\n'));
-  const row = new ActionRowBuilder().addComponents(
-    new ButtonBuilder().setCustomId('struct:go').setLabel('Skapa loggkanaler').setEmoji('📁').setStyle(ButtonStyle.Success),
-    new ButtonBuilder().setCustomId('menu:main').setLabel('Avbryt').setStyle(ButtonStyle.Secondary),
-  );
+  const row = buttons.row(buttons.custom('struct:go', 'Skapa loggkanaler', '📁', buttons.GREEN), buttons.custom('menu:main', 'Avbryt'));
   return { embeds: [e], components: [row], allowedMentions: { parse: [] } };
 }
 

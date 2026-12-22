@@ -1,11 +1,12 @@
 // Statistik för hela polisen (/aktivitet statistik) och månadsrapporten den 1:a varje månad
 const { AttachmentBuilder } = require('discord.js');
+const buttons = require('../buttons');
 const db = require('../db');
 const cards = require('../cards');
 const look = require('../look');
 const t = require('../time');
 const {
-  COLORS, embed, fetchMember, fit, sendFirst, shrinkEmbeds, quickButtons,
+  COLORS, embed, fetchMember, fit, sendFirst, shrinkEmbeds,
 } = require('../util');
 const activity = require('./activity');
 
@@ -117,7 +118,7 @@ async function nameOf(guild, id) {
   return cards.memberName(m);
 }
 
-// /aktivitet statistik och knappen 📈 Statistik i tjänstepanelen
+// /aktivitet statistik och fliken 📈 Statistik i topplistan
 async function payload(guild) {
   const g = db.guild(guild.id);
   const d = collect(g);
@@ -163,10 +164,10 @@ async function payload(guild) {
       weekdays: d.weekdays,
     });
     e.setImage('attachment://statistik.png');
-    return { embeds: [e], files: [new AttachmentBuilder(png, { name: 'statistik.png' })], attachments: [], allowedMentions: { parse: [] } };
+    return { embeds: [e], files: [new AttachmentBuilder(png, { name: 'statistik.png' })], attachments: [], components: buttons.topPage('stats'), allowedMentions: { parse: [] } };
   } catch (err) {
     console.warn('Kunde inte rita statistikkortet:', err.message);
-    return { embeds: [e], files: [], attachments: [], allowedMentions: { parse: [] } };
+    return { embeds: [e], files: [], attachments: [], components: buttons.topPage('stats'), allowedMentions: { parse: [] } };
   }
 }
 
@@ -226,7 +227,7 @@ async function sendMonthReport(guild, key = t.prevMonth()) {
   const g = db.guild(guild.id);
   const targets = [g.config.req?.channel, g.config.duty?.logChannel].filter(Boolean);
   if (!targets.length) return { ok: false, error: 'Ingen rapportkanal är vald.' };
-  const res = await sendFirst(guild, targets, { ...(await buildMonthReport(guild, key)), components: [quickButtons('me', 'top', 'stats')] });
+  const res = await sendFirst(guild, targets, { ...(await buildMonthReport(guild, key)), components: [buttons.quick('page', 'top')] });
   if (res.msg) return { ok: true, channelId: res.channelId };
   return { ok: false, error: `Månadsrapporten kunde inte skickas (${res.problems.map((x) => x.why).join('; ')}).` };
 }

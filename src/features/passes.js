@@ -1,9 +1,10 @@
 // Pass i efterhand: ledningen lägger till ett pass för någon som glömde stämpla in – eller tar bort ett pass som blev fel.
 // /aktivitet lägg-till-pass, och knapparna i /aktivitet historik.
 const {
-  ActionRowBuilder, ButtonBuilder, ButtonStyle, ModalBuilder, TextInputBuilder, TextInputStyle, LabelBuilder,
+  ModalBuilder, TextInputBuilder, TextInputStyle, LabelBuilder,
   StringSelectMenuBuilder,
 } = require('discord.js');
+const buttons = require('../buttons');
 const db = require('../db');
 const t = require('../time');
 const {
@@ -82,12 +83,10 @@ async function addPass(guild, by, user, dateIn, fromIn, toIn, reasonIn) {
   const week = g.stats[user.id].weeks[t.weekKey(new Date(p.end))]?.ms || 0;
   const wk = t.weekNumber(t.weekKey(new Date(p.end)));
   await logLine(guild, g, COLORS.gold, `✏️ ${by} lade till ett pass för <@${user.id}>: **${when(p.start, p.end)}** · ${t.formatDuration(p.ms)}${reason ? `\nAnledning: ${reason}` : ''}`);
-  const undo = new ButtonBuilder().setCustomId(`pass:undo:${user.id}:${p.start}:${p.end}`).setLabel('Ångra').setEmoji('↩️').setStyle(ButtonStyle.Secondary);
-  const hist = new ButtonBuilder().setCustomId(`pass:hist:${user.id}`).setLabel('Visa passen').setEmoji('🗂️').setStyle(ButtonStyle.Secondary);
   return {
     ok: true,
     text: `✅ Passet är tillagt för <@${user.id}>: **${when(p.start, p.end)}** · **${t.formatDuration(p.ms)}**\nVecka ${wk} har nu ${t.formatDuration(week)}.${p.ms > activity.cfg(g).maxHours * H ? `\n⚠️ Passet är längre än maxlängden (${activity.cfg(g).maxHours} h) – kontrollera att tiderna stämmer.` : ''}`,
-    components: [new ActionRowBuilder().addComponents(undo, hist)],
+    components: [buttons.row(buttons.button('passUndo', { add: `${user.id}:${p.start}:${p.end}` }), buttons.button('passHist', { add: `${user.id}:u` }), buttons.button('person', { add: user.id }))],
   };
 }
 
@@ -99,12 +98,10 @@ async function historyPayload(guild, userId, note = '') {
   const e = activity.historyEmbed(guild, user);
   const s = g.stats[userId];
   if ((s?.history || []).some((p) => p.added)) e.setFooter({ text: '✏️ = tillagt i efterhand av ledningen' });
-  const rows = [new ActionRowBuilder().addComponents(
-    new ButtonBuilder().setCustomId(`pass:add:${userId}`).setLabel('Lägg till pass').setEmoji('➕').setStyle(ButtonStyle.Success),
-  )];
+  const rows = [buttons.row(buttons.button('passAdd', { add: userId }), buttons.button('person', { add: userId, label: 'Tillbaka' }))];
   const list = (s?.history || []).slice(0, 25);
   if (list.length) {
-    rows.push(new ActionRowBuilder().addComponents(
+    rows.unshift(buttons.row(
       new StringSelectMenuBuilder().setCustomId(`pass:del:${userId}`).setPlaceholder('🗑️ Ta bort ett pass…').setMinValues(1).setMaxValues(1)
         .addOptions(list.map((p) => ({
           label: when(p.start, p.end).slice(0, 100),
@@ -114,7 +111,7 @@ async function historyPayload(guild, userId, note = '') {
     ));
   }
   return {
-    content: note || null, embeds: [e], components: rows, allowedMentions: { parse: [] },
+    content: note || null, embeds: [e], components: rows, files: [], attachments: [], allowedMentions: { parse: [] },
   };
 }
 
@@ -146,17 +143,18 @@ async function handleComponent(interaction) {
   const { guild } = interaction;
 
   if (action === 'add') return interaction.showModal(addModal(userId));
-  if (action === 'hist') {
-    await interaction.deferReply({ flags: EPHEMERAL });
+  if (action === 'hist') { // :u = i samma meddelande
+    if (a === 'u') await interaction.deferUpdate(); else await interaction.deferReply({ flags: EPHEMERAL });
     return interaction.editReply(await historyPayload(guild, userId));
   }
   if (action === 'undo' || action === 'del') {
+    const toPerson = buttons.row(buttons.button('person', { add: userId }));
     const [startS, endS] = action === 'undo' ? [a, b] : String(interaction.values?.[0] || '').split(':');
     const start = Number(startS); const end = Number(endS);
     const pass = (g.stats[userId]?.history || []).find((p) => p.start === start && p.end === end);
     if (!pass) {
       const msg = '⚪ Passet finns inte längre (det är redan borttaget).';
-      if (action === 'undo') return interaction.update({ content: msg, components: [] });
+      if (action === 'undo') return interaction.update({ content: msg, components: [toPerson] });
       await interaction.deferUpdate();
       return interaction.editReply(await historyPayload(guild, userId, msg));
     }
@@ -165,7 +163,7 @@ async function handleComponent(interaction) {
     activity.schedulePanel(guild);
     const text = `🗑️ Passet **${when(start, end)}** (${t.formatDuration(pass.ms)}) för <@${userId}> är borttaget.`;
     // svara Discord direkt – loggen och historiken kan ta en stund
-    if (action === 'undo') await interaction.update({ content: `↩️ Ångrat. ${text}`, components: [], allowedMentions: { parse: [] } });
+    if (action === 'undo') await interaction.update({ content: `↩️ Ångrat. ${text}`, components: [toPerson], allowedMentions: { parse: [] } });
     else await interaction.deferUpdate();
     await logLine(guild, g, COLORS.red, `🗑️ ${interaction.user} tog bort ett pass för <@${userId}>: **${when(start, end)}** · ${t.formatDuration(pass.ms)}${pass.added ? ' (tillagt i efterhand)' : ''}`);
     if (action === 'del') return interaction.editReply(await historyPayload(guild, userId, text));
@@ -178,12 +176,17 @@ async function handleModal(interaction) {
   const g = db.guild(interaction.guild.id);
   if (!isManager(interaction.member, g)) return interaction.reply({ content: NOT_ALLOWED, flags: EPHEMERAL });
   const userId = interaction.customId.split(':')[2];
-  await interaction.deferReply({ flags: EPHEMERAL });
+  // formuläret öppnas alltid från ett privat svar – byt ut det
+  if (interaction.isFromMessage()) await interaction.deferUpdate(); else await interaction.deferReply({ flags: EPHEMERAL });
   const user = (await fetchMember(interaction.guild, userId))?.user ?? await interaction.client.users.fetch(userId).catch(() => null);
-  if (!user) return interaction.editReply('❌ Hittade inte medlemmen.');
+  if (!user) return interaction.editReply({ content: '❌ Hittade inte medlemmen.', embeds: [], attachments: [], components: [] });
   const f = (id) => interaction.fields.getTextInputValue(id);
   const r = await addPass(interaction.guild, interaction.user, user, f('date'), f('from'), f('to'), f('reason'));
-  return interaction.editReply({ content: r.text, components: r.components ?? [], allowedMentions: { parse: [] } });
+  // blev det fel går det att försöka igen direkt
+  const again = [buttons.row(buttons.button('passAdd', { add: userId, label: 'Försök igen' }), buttons.button('person', { add: userId, label: 'Tillbaka' }))];
+  return interaction.editReply({
+    content: r.text, embeds: [], attachments: [], components: r.components ?? again, allowedMentions: { parse: [] },
+  });
 }
 
 module.exports = {
