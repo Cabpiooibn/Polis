@@ -21,7 +21,6 @@ const ITEMS = {
   ledningsroll: { type: 'role', label: 'Ledningsrollen' },
   tjänstroll: { type: 'role', section: 'duty', field: 'role', label: 'Tjänstrollen', give: true },
   inaktivroll: { type: 'role', section: 'inactivity', field: 'role', label: 'Inaktiv-rollen', give: true },
-  veckanspolis: { type: 'role', section: 'req', field: 'mvpRole', label: 'Veckans polis-rollen', give: true },
 };
 
 const isOne = (sub) => sub === 'veckomål' || Object.prototype.hasOwnProperty.call(ITEMS, sub);

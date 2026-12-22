@@ -1,4 +1,4 @@
-// Veckorapport, veckans polis och påminnelser
+// Veckorapport, livepanel och påminnelser
 const {
   AttachmentBuilder, PermissionFlagsBits: P, ActionRowBuilder, ButtonBuilder, ButtonStyle,
 } = require('discord.js');
@@ -8,7 +8,7 @@ const cards = require('../cards');
 const look = require('../look');
 const t = require('../time');
 const {
-  COLORS, EPHEMERAL, embed, send, bar, fit, addRole, removeRole, queueRole, fetchMember, shrinkEmbeds, fetchTextChannel, removeOldPanels,
+  COLORS, EPHEMERAL, embed, send, bar, fit, fetchMember, shrinkEmbeds, fetchTextChannel, removeOldPanels,
   ensureBotAccess, quickButtons, fetchAllMembers,
 } = require('../util');
 const watch = require('./watch');
@@ -84,7 +84,6 @@ async function buildReport(guild, period = 'forra') {
   }
   if (rows.length) {
     lines.push(`👮 ${rows.length} ${rows.length === 1 ? 'polis' : 'poliser'} i tjänst · snitt ${t.formatDuration(team.ms / rows.length)} per person`);
-    lines.push(`⭐ **Veckans polis:** <@${rows[0].id}> · ${t.formatDuration(rows[0].ms)}`);
   } else {
     lines.push('Ingen har stämplat in den här veckan ännu.');
   }
@@ -116,6 +115,7 @@ async function buildReport(guild, period = 'forra') {
       goalMs: (r.teamHours || 0) * H,
       active: rows.length,
       avgMs: rows.length ? team.ms / rows.length : 0,
+      mvpLabel: 'MEST TID',
       mvp: top.length ? { name: cards.memberName(members[0]), avatar: avatars[0], ms: top[0].ms, passes: top[0].passes } : null,
       top: top.map((x, i) => ({ name: cards.memberName(members[i]), avatar: avatars[i], ms: x.ms, passes: x.passes, live: x.live })),
       days: days.map((x, i) => ({ label: DAYS[i], ms: x.ms, today: period === 'vecka' && x.day === today })),
@@ -217,32 +217,6 @@ function statusLine(guild) {
     : 'ingen skickad än';
   const panel = g.config.req?.panelMessageId ? `<#${g.config.req.panelChannel}> (uppdateras var 15:e min)` : 'ingen – tryck **📌 Panel**';
   return `**Livepanel:** ${panel}\n**Senaste rapport:** ${last}\n**Nästa rapport:** måndag 00:05 (vecka ${t.weekNumber(t.weekKey())})`;
-}
-
-async function giveMvp(guild, g) {
-  const r = g.config.req || {};
-  const rows = activity.ranking(g, 'forra');
-  const winner = rows[0]?.id ?? null;
-  if (r.mvpRole) {
-    const role = guild.roles.cache.get(r.mvpRole);
-    if (role) {
-      await fetchAllMembers(guild);
-      g.mvp = winner ? { week: t.prevWeekKey(), userId: winner } : null; // före rollerna, så att ett nytt försök vet vem som ska ha den
-      for (const m of role.members.values()) {
-        if (m.id !== winner && !(await removeRole(m, r.mvpRole, 'Ny veckans polis'))) queueRole(g, m.id, r.mvpRole, false, 'mvp');
-      }
-      if (winner) {
-        const wm = await fetchMember(guild, winner);
-        if (!wm || !(await addRole(wm, r.mvpRole, 'Veckans polis'))) queueRole(g, winner, r.mvpRole, true, 'mvp');
-      }
-    }
-  }
-  g.mvp = winner ? { week: t.prevWeekKey(), userId: winner } : null;
-  db.save();
-  if (winner) {
-    const m = await fetchMember(guild, winner);
-    m?.send(`⭐ Grattis! Du blev **veckans polis** i ${guild.name} vecka ${t.weekNumber(t.prevWeekKey())} med ${t.formatDuration(rows[0].ms)} i tjänst!`).catch(() => {});
-  }
 }
 
 async function sendReminders(guild, g) {
@@ -365,7 +339,6 @@ async function tick(client) {
       g.lastReportWeek = prev;
       db.save();
       await sendReport(guild, 'forra');
-      await giveMvp(guild, g);
       // Lägg livepanelen under slutrapporten igen, nu för den nya veckan
       const ch = g.config.req?.panelChannel && await fetchTextChannel(guild, g.config.req.panelChannel);
       if (ch) await postPanel(guild, ch).catch((err) => console.warn('Kunde inte lägga upp rapportpanelen:', err.message));
@@ -381,5 +354,5 @@ async function tick(client) {
 }
 
 module.exports = {
-  buildReport, sendReport, statusLine, tick, sendReminders, giveMvp, postPanel, updatePanel, panelPayload, handleButton,
+  buildReport, sendReport, statusLine, tick, sendReminders, postPanel, updatePanel, panelPayload, handleButton,
 };

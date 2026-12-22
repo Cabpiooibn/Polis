@@ -15,7 +15,7 @@ Discord-bot för polisen: tjänstetid, veckomål, rapporter och inaktivitet. All
 ### Tid och rapporter
 - **Min tid** är ett tjänstekort med veckan mot veckomålet, förra veckan, månaden, totalt, placering, 🔥 svit och de senaste 8 veckorna.
 - **Topplista** för denna vecka, förra veckan och totalt. Den som lämnat servern syns inte.
-- **Veckorapport** måndag 00:05 och **månadsrapport** den 1:a: topp 10, vilka som klarat målet, vilka som varit inaktiva och ⭐ Veckans polis (kan få en egen roll).
+- **Veckorapport** måndag 00:05 och **månadsrapport** den 1:a: topp 10, vilka som klarat målet och vilka som varit inaktiva.
 - Veckor räknas måndag–söndag i svensk tid. Ett pass räknas till veckan då det slutar.
 - Valfritt: DM på fredagar kl. 18 till de som ligger efter med veckomålet.
 
@@ -38,7 +38,7 @@ Discord-bot för polisen: tjänstetid, veckomål, rapporter och inaktivitet. All
 
 **Ledningen:** `/inställningar` · `/setup all`, `visa`, `utseende` · `/aktivitet rapport`, `inaktiva`, `historik`, `lägg-till-pass`, `justera`, `stämpla-ut` · `/uppdatera`
 
-**En sak i taget:** `/setup tjänstekanal`, `inaktivitetskanal`, `granskningskanal`, `rapportkanal`, `aktivitetslogg`, `inaktivitetslogg`, `påminnelsekanal`, `välkomstkanal`, `polisroll`, `ledningsroll`, `tjänstroll`, `inaktivroll`, `veckanspolis` och `veckomål`. Panelerna läggs upp direkt i kanalen du väljer.
+**En sak i taget:** `/setup tjänstekanal`, `inaktivitetskanal`, `granskningskanal`, `rapportkanal`, `aktivitetslogg`, `inaktivitetslogg`, `påminnelsekanal`, `välkomstkanal`, `polisroll`, `ledningsroll`, `tjänstroll`, `inaktivroll` och `veckomål`. Panelerna läggs upp direkt i kanalen du väljer.
 
 Ledningen är ledningsrollerna, alla roller ovanför dem i rollistan, serverägaren och de med *Hantera server*. @everyone kan aldrig vara ledning.
 
@@ -68,7 +68,7 @@ https://discord.com/oauth2/authorize?client_id=DITT_ID&scope=bot%20applications.
 3. **Console** › **Start**. Det ska stå `🚓 Inloggad som ...`.
 
 ## 4. Rollordning
-**Serverinställningar › Roller:** dra botens roll ovanför I Tjänst, Inaktiv och Veckans polis.
+**Serverinställningar › Roller:** dra botens roll ovanför I Tjänst och Inaktiv.
 
 ## 5. Ställ in boten
 Skriv **`/setup all`**. Boten hittar kanaler och roller som redan finns, skapar det som saknas, lägger upp panelerna och visar vad som behöver fixas. Du kan välja själv i kommandot, t.ex. `/setup all polisroll:@Polismyndigheten ledningsroll:@Ledning veckomål:4`.

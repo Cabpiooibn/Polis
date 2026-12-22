@@ -704,10 +704,10 @@ async function reportCard(d) {
     y += 62;
   }
 
-  // veckans polis
+  // den med mest tid
   const top = y + 4;
   ctx.fillStyle = C.panel; rrect(ctx, 44, top, 330, 250, 18);
-  ctx.fillStyle = C.gold; ctx.font = '12pt PoppinsBold'; ctx.fillText(d.mvpLabel || 'VECKANS POLIS', 64, top + 34);
+  ctx.fillStyle = C.gold; ctx.font = '12pt PoppinsBold'; ctx.fillText(d.mvpLabel || 'MEST TID', 64, top + 34);
   if (d.mvp) {
     drawAvatar(ctx, d.mvp.avatar, d.mvp.name, 209, top + 110, 104, C.gold);
     ctx.fillStyle = C.text; ctx.font = '18pt PoppinsBold';

@@ -848,9 +848,8 @@ async function retryRoles(guild, g) {
   const today = t.todayStr();
   const keep = [];
   for (const x of g.roleRetry) {
-    const shouldHave = x.kind === 'duty' ? Boolean(g.duty[x.userId])
-      : x.kind === 'mvp' ? g.mvp?.userId === x.userId
-        : lazyInactivity().inactiveDuring(g, x.userId, today, today, true);
+    if (x.kind === 'mvp') continue; // Veckans polis finns inte längre
+    const shouldHave = x.kind === 'duty' ? Boolean(g.duty[x.userId]) : lazyInactivity().inactiveDuring(g, x.userId, today, today, true);
     if (shouldHave !== x.want || !guild.roles.cache.has(x.roleId)) continue; // inte aktuellt längre
     x.tries = (x.tries || 0) + 1;
     if (x.tries > 120) { console.warn(`[${guild.name}] Gav upp att ${x.want ? 'ge' : 'ta bort'} rollen ${x.roleId} för ${x.userId}.`); continue; }

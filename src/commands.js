@@ -51,8 +51,6 @@ const setup = new SlashCommandBuilder()
     .addRoleOption((o) => o.setName('roll').setDescription('Välj roll').setRequired(true)))
   .addSubcommand((s) => s.setName('inaktivroll').setDescription('Rollen man får under godkänd inaktivitet')
     .addRoleOption((o) => o.setName('roll').setDescription('Välj roll').setRequired(true)))
-  .addSubcommand((s) => s.setName('veckanspolis').setDescription('Rollen som Veckans polis får')
-    .addRoleOption((o) => o.setName('roll').setDescription('Välj roll').setRequired(true)))
   .addSubcommand((s) => s.setName('veckomål').setDescription('Timmar per vecka som varje polis ska ha')
     .addNumberOption((o) => o.setName('timmar').setDescription('0 = inget mål').setRequired(true).setMinValue(0).setMaxValue(168)));
 

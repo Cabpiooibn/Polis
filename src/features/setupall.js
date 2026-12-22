@@ -45,7 +45,6 @@ const ROLES = {
     find: ['i tjänst', 'i-tjänst', 'tjänst', 'on duty'], name: 'I Tjänst', color: 0x2ecc71, hoist: true,
   },
   inact: { find: ['inaktiv', 'inaktivitet', 'frånvarande', 'ledig'], name: 'Inaktiv', color: 0x7f8c8d },
-  mvp: { find: ['veckans polis'], name: '⭐ Veckans polis', color: 0xf2c14e },
 };
 const STAFF_PARENTS = ['ledningen', 'ledning', 'loggar'];
 const POLICE_CATEGORY = 'Polisen';
@@ -177,7 +176,6 @@ async function run(interaction, options = interaction.options) {
   const polis = await roleOf(options.getRole('polisroll'), c.req?.role, ROLES.polis);
   const dutyRole = await roleOf(options.getRole('tjänstroll'), c.duty?.role, ROLES.duty);
   const inactRole = await roleOf(options.getRole('inaktivroll'), c.inactivity?.role, ROLES.inact);
-  const mvpRole = await roleOf(null, c.req?.mvpRole, ROLES.mvp);
 
   let leadOpt = options.getRole('ledningsroll');
   if (leadOpt && (leadOpt.id === guild.id || leadOpt.managed || leadOpt.id === polis.id)) { // då skulle alla bli ledning
@@ -311,7 +309,6 @@ async function run(interaction, options = interaction.options) {
     role: polis.id ?? null,
     channel: reportCh.id ?? null,
     reminderChannel: reminderCh.id ?? null,
-    mvpRole: mvpRole.id ?? null,
   };
   if (hours !== null) c.req.hours = hours;
   if (welcomeCh.id) {
@@ -329,7 +326,7 @@ async function run(interaction, options = interaction.options) {
     const prob = p.id && channelProblem(guild, p.id);
     if (prob) fix.push(`${prob} (${label})`);
   }
-  const giveRoles = [dutyRole.id, inactRole.id, mvpRole.id].filter(Boolean);
+  const giveRoles = [dutyRole.id, inactRole.id].filter(Boolean);
   const roleProbs = [...new Set(giveRoles.map((id) => roleProblem(guild, id)).filter(Boolean))];
   fix.push(...roleProbs.slice(0, 4));
   if (roleProbs.length) fix.push('Dra **botens roll högst upp** i rollistan (Serverinställningar › Roller) så kan den ge alla roller.');
@@ -362,7 +359,7 @@ async function run(interaction, options = interaction.options) {
     .addFields(
       { name: '🚓 Aktivitet', value: `Panel: ${ch(dutyCh)}${panels.duty ? ` (${panels.duty})` : ''}\nLogg: ${logOf('duty')} · Tjänstroll: ${ro(dutyRole)}\n⏰ Påminnelse att stämpla ut: ${cfgNow.duty?.remindEvery === 0 ? 'av' : `${cfgNow.duty?.remindEvery === 1 ? 'varje timme' : `var ${cfgNow.duty?.remindEvery || 2}:e timme`} när någon är i tjänst`}` },
       { name: '💤 Inaktivitet', value: `Panel: ${ch(inactCh)}${panels.inactivity ? ` (${panels.inactivity})` : ''}\nAnsökningar: ${ch(review)} · Logg: ${logOf('inactivity')} · Roll: ${ro(inactRole)}\nVarnar inaktiva: ${cfgNow.inactivity?.warn === false ? 'av' : `på – efter ${cfgNow.req?.inactiveDays || 14} dagar utan tjänst`}` },
-      { name: '🎯 Veckomål', value: `Polisroll: ${ro(polis)} · Mål: ${cfgNow.req.hours ? `${cfgNow.req.hours} h/vecka` : 'inget (ändra med `veckomål:`)'}\nRapport: ${ch(reportCh)}${panels.req ? ` (panel ${panels.req})` : ''} + månadsrapport den 1:a · Påminnelser: ${ch(reminderCh)} · Veckans polis: ${ro(mvpRole)}` },
+      { name: '🎯 Veckomål', value: `Polisroll: ${ro(polis)} · Mål: ${cfgNow.req.hours ? `${cfgNow.req.hours} h/vecka` : 'inget (ändra med `veckomål:`)'}\nRapport: ${ch(reportCh)}${panels.req ? ` (panel ${panels.req})` : ''} + månadsrapport den 1:a · Påminnelser: ${ch(reminderCh)}` },
       { name: '👑 Ledning', value: lead.length ? `${lead.map((id) => `<@&${id}>`).join(' ')}${leadFound ? ' 🔎' : ''}${leadCreated ? ' 🆕' : ''}\n${leadSummary(guild, db.guild(guild.id))}`.slice(0, 1024) : '`–`' },
       { name: '👋 Välkomst', value: welcomeCh.id ? `${ch(welcomeCh)}${cfgNow.welcome?.disabled ? ' (avstängd – slå på under 👋 Välkomst i `/inställningar`)' : ''}` : '`–` (valfritt: `välkomstkanal:`)' },
     );

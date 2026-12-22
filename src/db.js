@@ -50,7 +50,9 @@ function guild(id) {
   g.nextInactivityId ??= 1;
   g.lastReportWeek ??= null;
   g.lastReminderWeek ??= null;
-  g.mvp ??= null;        // { week, userId }
+  // Veckans polis är borttaget – glöm det som sparades
+  if ('mvp' in g) delete g.mvp;
+  if (g.config.req?.mvpRole !== undefined) delete g.config.req.mvpRole;
   return g;
 }
 

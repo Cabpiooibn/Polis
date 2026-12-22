@@ -63,7 +63,7 @@ function roleIssues(guild, c) {
     ['Bädda in länkar', PermissionFlagsBits.EmbedLinks], ['Skicka meddelanden', PermissionFlagsBits.SendMessages]];
   const missing = need.filter(([, bit]) => me && !me.permissions.has(bit)).map(([n]) => n);
   if (missing.length) out.push(`Boten saknar behörigheten ${missing.map((n) => `**${n}**`).join(', ')}.`);
-  for (const [name, id] of [['I Tjänst', c.duty?.role], ['Inaktiv', c.inactivity?.role], ['Veckans polis', c.req?.mvpRole]]) {
+  for (const [name, id] of [['I Tjänst', c.duty?.role], ['Inaktiv', c.inactivity?.role]]) {
     if (!id || missing.includes('Hantera roller')) continue;
     const problem = roleProblem(guild, id);
     if (problem) out.push(`${name}: ${problem}`);
@@ -83,7 +83,7 @@ function mainView(guild, note = '') {
       'Välj vad du vill ställa in. Allt sparas direkt.',
       '',
       `${ok(has(c.duty?.panelChannel))} **🚓 Aktivitet:** tjänstepanel, logg, tjänstroll och tider`,
-      `${ok(c.req?.role)} **🎯 Veckomål:** mål, rapport, påminnelser och veckans polis`,
+      `${ok(c.req?.role)} **🎯 Veckomål:** mål, rapport och påminnelser`,
       `${ok(has(c.inactivity?.reviewChannel))} **💤 Inaktivitet:** panel, ansökningar, logg och roll`,
       `${ok(managerRoles(db.guild(guild.id)).length)} **👑 Ledning:** vilka roller som är ledning`,
       `✅ **🎨 Utseende:** namn, färg, banner och logga`,
@@ -147,7 +147,6 @@ function reqView(guild, note = '') {
       `**Personligt mål:** ${r.hours ? `${r.hours} h per vecka` : '–'} · **Lagmål:** ${r.teamHours ? `${r.teamHours} h` : '–'}`,
       `**Veckorapport** (måndag 00:05): ${ch(r.channel)}`,
       `**Påminnelser** (fredag 18:00): ${r.reminders ? 'på' : 'av'} · kanal ${ch(r.reminderChannel)}`,
-      `**Veckans polis-roll:** ${ro(r.mvpRole)}`,
       `**Flagga inaktiva efter:** ${r.inactiveDays || 14} dagar`,
       '',
       require('./report').statusLine(guild),
@@ -159,7 +158,6 @@ function reqView(guild, note = '') {
       roleSelect(guild, 'menu:set:req.role', '👮 Polisroll – vilka veckomålet gäller', r.role),
       chSelect(guild, 'menu:set:req.channel', '🏆 Kanal för veckorapporten', r.channel),
       chSelect(guild, 'menu:set:req.reminderChannel', '🔔 Kanal för påminnelser', r.reminderChannel),
-      roleSelect(guild, 'menu:set:req.mvpRole', '⭐ Roll för veckans polis', r.mvpRole),
       new ActionRowBuilder().addComponents(btn('menu:act:reqHours', 'Ändra mål', '🎯', ButtonStyle.Primary), toggle('menu:act:reqRemind', 'Påminnelser', r.reminders, '🔔'), btn('menu:act:reqPanel', 'Panel', '📌', ButtonStyle.Success, !r.channel), btn('menu:act:reqSend', 'Skicka nu', '📤'), back()),
     ],
   };
