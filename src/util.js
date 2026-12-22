@@ -1,5 +1,5 @@
 const {
-  EmbedBuilder, PermissionFlagsBits, MessageFlags, OverwriteType,
+  EmbedBuilder, PermissionFlagsBits, PermissionsBitField, MessageFlags, OverwriteType,
 } = require('discord.js');
 
 const COLORS = {
@@ -147,6 +147,21 @@ async function ensureBotAccess(guild, channel, { force = false } = {}) {
     console.warn(`[${guild.name}] Kunde inte ge boten behörighet i #${channel.name}: ${err.message}`);
   }
   return missing;
+}
+
+// Kan boten skapa kanaler i kategorin? (privata kategorier kan vara dolda för den)
+function categoryOk(guild, category) {
+  const perms = category?.permissionsFor?.(guild.members.me);
+  return Boolean(perms?.has(PermissionFlagsBits.ViewChannel) && perms.has(PermissionFlagsBits.ManageChannels));
+}
+
+// Discord säger nej till hela kanalen om en enda rättighet i listan är en som boten inte själv har (t.ex. röst eller
+// Hantera meddelanden, kopierad från kategorin). Ta bort dem – de som styr vem som ser och skriver har boten alltid.
+function allowedOverwrites(guild, list) {
+  const mine = guild.members.me.permissions;
+  if (mine.has(PermissionFlagsBits.Administrator)) return list;
+  const mask = mine.bitfield & ~PermissionFlagsBits.ManageRoles;
+  return list.map((o) => ({ ...o, allow: PermissionsBitField.resolve(o.allow ?? 0n) & mask, deny: PermissionsBitField.resolve(o.deny ?? 0n) & mask }));
 }
 
 /**
@@ -398,7 +413,7 @@ async function dm(user, payload) {
 }
 
 module.exports = {
-  quickButtons, channelMissing, ensureBotAccess, sendFirst, inOrder, roleClash,
+  quickButtons, channelMissing, ensureBotAccess, sendFirst, inOrder, roleClash, categoryOk, allowedOverwrites,
   COLORS, EPHEMERAL, embed, isManager, managerRoles, brandName, brandColor, fetchTextChannel, send, roleProblem,
   addRole, removeRole, queueRole, fetchMember, fetchAllMembers, dm, rolesAboveLead, leadSummary, bar, fit, setPanelChannel, removeOldPanels, embedsLength, shrinkEmbeds, sendLog, inParallel,
 };

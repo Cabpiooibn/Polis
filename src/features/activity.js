@@ -785,11 +785,16 @@ async function sendOutReminder(guild, g) {
   const channelId = c.remindChannel || c.panelChannel;
   if (!channelId) return { ok: false, error: 'Ingen kanal är vald för påminnelsen.' };
   const role = c.role && guild.roles.cache.get(c.role);
-  // Rollen måste gå att pinga (boten har inte "Nämn @everyone")
+  // Rollen måste gå att pinga (boten har inte "Nämn @everyone"). Den öppnas bara medan påminnelsen skickas,
+  // så att inte vem som helst på servern kan pinga alla i tjänst.
+  let opened = false;
   if (role && !role.mentionable && !guild.members.me?.permissions.has(PermissionFlagsBits.MentionEveryone) && !roleProblem(guild, role.id)) {
-    await role.setMentionable(true, 'IBRP Polisbot: påminnelsen att stämpla ut pingar rollen')
-      .catch((err) => console.warn(`[${guild.name}] Kunde inte göra ${role.name} pingbar: ${err.message}`));
+    opened = await role.setMentionable(true, 'IBRP Polisbot: påminnelsen att stämpla ut pingar rollen').then(() => true, (err) => {
+      console.warn(`[${guild.name}] Kunde inte göra ${role.name} pingbar: ${err.message}`);
+      return false;
+    });
   }
+  const pingable = !role || opened || role.mentionable || guild.members.me?.permissions.has(PermissionFlagsBits.MentionEveryone);
   // Ta bort förra påminnelsen så att kanalen inte fylls
   if (g.remindMsg?.messageId) {
     const old = await fetchTextChannel(guild, g.remindMsg.channelId);
@@ -800,6 +805,7 @@ async function sendOutReminder(guild, g) {
   const res = await sendFirst(guild, [channelId], {
     content: text.slice(0, 2000), components: [quickButtons('out', 'me')], allowedMentions: { roles: role ? [role.id] : [] },
   });
+  if (opened) await role.setMentionable(false, 'IBRP Polisbot: påminnelsen är skickad').catch(() => {});
   if (!res.msg) {
     const why = res.problems.map((x) => x.why).join('; ');
     console.warn(`[${guild.name}] Påminnelsen att stämpla ut gick inte: ${why}`);
@@ -807,7 +813,6 @@ async function sendOutReminder(guild, g) {
   }
   g.remindMsg = { channelId: res.channelId, messageId: res.msg.id };
   db.save();
-  const pingable = !role || role.mentionable || guild.members.me?.permissions.has(PermissionFlagsBits.MentionEveryone);
   return { ok: true, channelId: res.channelId, warn: pingable ? null : `${role} går inte att pinga – boten kan inte ändra rollen. Slå på **Tillåt att alla @nämner den här rollen** på rollen, eller dra botens roll ovanför den.` };
 }
 

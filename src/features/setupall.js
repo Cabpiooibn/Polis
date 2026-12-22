@@ -6,7 +6,7 @@ const {
 } = require('discord.js');
 const db = require('../db');
 const {
-  COLORS, EPHEMERAL, embed, roleProblem, managerRoles, setPanelChannel, shrinkEmbeds, ensureBotAccess, fit, leadSummary, roleClash,
+  COLORS, EPHEMERAL, embed, roleProblem, managerRoles, setPanelChannel, shrinkEmbeds, ensureBotAccess, fit, leadSummary, roleClash, categoryOk, allowedOverwrites,
 } = require('../util');
 const activity = require('./activity');
 const inactivity = require('./inactivity');
@@ -65,8 +65,9 @@ function findChannel(guild, names) {
   return null;
 }
 
-function findCategory(guild, names) {
-  const cats = guild.channels.cache.filter((c) => c.type === ChannelType.GuildCategory);
+// Bara kategorier som boten ser och får skapa kanaler i
+function findCategory(guild, names, usable = true) {
+  const cats = guild.channels.cache.filter((c) => c.type === ChannelType.GuildCategory && categoryOk(guild, c) === usable);
   for (const n of names) {
     const hit = cats.find((c) => normCat(c.name) === n);
     if (hit) return hit;
@@ -233,14 +234,20 @@ async function setupAll(interaction, options) {
     ...lead.map((id) => ({ id, type: OverwriteType.Role, allow: [P.ViewChannel, P.ReadMessageHistory, P.SendMessages] })),
     { id: me.id, type: OverwriteType.Member, allow: BOT_ALLOW },
   ];
+  // Finns kategorin redan men är dold för boten? Säg det, så att ledningen kan flytta kanalerna om de vill
+  const hiddenNote = (names) => {
+    const hidden = findCategory(guild, names, false);
+    if (hidden) fix.push(`Kategorin **${hidden.name}** är dold för boten, så en ny kategori skapades. Vill du ha kanalerna i den gamla: ge boten **Visa kanal** där och flytta dem.`);
+  };
   const category = async (kind, def) => {
     if (kind === 'staff') {
       if (staffCat) return staffCat;
       const logParent = guild.channels.cache.get(c.inactivity?.logChannel)?.parent;
-      staffCat = findCategory(guild, STAFF_PARENTS) ?? logParent ?? null;
+      staffCat = findCategory(guild, STAFF_PARENTS) ?? (categoryOk(guild, logParent) ? logParent : null);
       if (!staffCat) {
+        hiddenNote(STAFF_PARENTS);
         staffCat = await guild.channels.create({
-          name: 'Ledningen', type: ChannelType.GuildCategory, permissionOverwrites: merge(staffBase()), reason: 'IBRP Polisbot: /setup all',
+          name: 'Ledningen', type: ChannelType.GuildCategory, permissionOverwrites: allowedOverwrites(guild, merge(staffBase())), reason: 'IBRP Polisbot: /setup all',
         });
         createdChannels.push('Ledningen (kategori)');
       }
@@ -250,10 +257,11 @@ async function setupAll(interaction, options) {
     if (preferred) return preferred;
     if (policeCat) return policeCat;
     const dutyParent = guild.channels.cache.get(c.duty?.panelChannel)?.parent;
-    policeCat = dutyParent ?? findCategory(guild, [normCat(POLICE_CATEGORY)]);
+    policeCat = (categoryOk(guild, dutyParent) ? dutyParent : null) ?? findCategory(guild, [normCat(POLICE_CATEGORY)]);
     if (!policeCat) {
+      hiddenNote([...(def.parents ?? []), normCat(POLICE_CATEGORY)]);
       policeCat = await guild.channels.create({
-        name: POLICE_CATEGORY, type: ChannelType.GuildCategory, permissionOverwrites: merge(policeBase()), reason: 'IBRP Polisbot: /setup all',
+        name: POLICE_CATEGORY, type: ChannelType.GuildCategory, permissionOverwrites: allowedOverwrites(guild, merge(policeBase())), reason: 'IBRP Polisbot: /setup all',
       });
       createdChannels.push(`${POLICE_CATEGORY} (kategori)`);
     }
@@ -282,7 +290,7 @@ async function setupAll(interaction, options) {
         }
       }
       const created = await guild.channels.create({
-        name: `${def.emoji}︱${def.name}`, type: ChannelType.GuildText, parent: parent.id, permissionOverwrites: merge(ow), reason: 'IBRP Polisbot: /setup all',
+        name: `${def.emoji}︱${def.name}`, type: ChannelType.GuildText, parent: parent.id, permissionOverwrites: allowedOverwrites(guild, merge(ow)), reason: 'IBRP Polisbot: /setup all',
       });
       createdChannels.push(`${created}`);
       return { id: created.id, how: 'skapad' };

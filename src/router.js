@@ -62,11 +62,9 @@ async function doUpdate(force, say) {
   return true;
 }
 
-async function isBotOwner(interaction) {
-  if (interaction.user.id === interaction.guild.ownerId) return true;
-  if (isManager(interaction.member, db.guild(interaction.guild.id))) return true;
+// Botens ägare i Developer Portal – hämtas en gång i timmen
+async function isAppOwner(interaction) {
   try {
-    // botens ägare i Developer Portal – hämtas en gång i timmen
     if (!appOwner || Date.now() - appOwner.at > 3600000) appOwner = { at: Date.now(), owner: (await interaction.client.application.fetch()).owner };
     const { owner } = appOwner;
     if (owner?.members) return owner.members.has(interaction.user.id);
@@ -76,13 +74,19 @@ async function isBotOwner(interaction) {
 let appOwner = null;
 
 async function handleUpdate(interaction, ctx = {}) {
-  if (!(await isBotOwner(interaction))) {
+  const lead = interaction.user.id === interaction.guild.ownerId || isManager(interaction.member, db.guild(interaction.guild.id));
+  if (!lead && !(await isAppOwner(interaction))) {
     return interaction.reply({ content: '⛔ Bara ledningen (eller roller ovanför ledningen) kan uppdatera boten.', flags: EPHEMERAL });
+  }
+  const force = interaction.options.getBoolean('tvinga') ?? false;
+  // tvinga startar om boten för alla – är den med i flera servrar får bara botens ägare göra det
+  if (force && interaction.client.guilds.cache.size > 1 && !(await isAppOwner(interaction))) {
+    return interaction.reply({ content: '⛔ Boten är med i flera servrar, så bara botens ägare kan tvinga en ominstallation. Kör `/uppdatera` utan `tvinga`.', flags: EPHEMERAL });
   }
   await interaction.deferReply({ flags: EPHEMERAL });
   try {
     let last = '';
-    const updated = await runUpdate(interaction.options.getBoolean('tvinga') ?? false, (t) => { last = t; console.log(t); });
+    const updated = await runUpdate(force, (t) => { last = t; console.log(t); });
     if (!updated) return interaction.editReply(last);
     await interaction.editReply(`${last}\n🔄 Boten startar om nu och är tillbaka om ungefär en halv minut.`);
     updater.restart(ctx.saveAndClose);

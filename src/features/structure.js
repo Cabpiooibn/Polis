@@ -4,7 +4,7 @@ const {
 } = require('discord.js');
 const db = require('../db');
 const {
-  embed, COLORS, managerRoles, inOrder,
+  embed, COLORS, managerRoles, inOrder, categoryOk, allowedOverwrites,
 } = require('../util');
 
 const CATEGORY = 'Loggar';
@@ -66,11 +66,11 @@ async function doEnsureLogs(guild) {
   const result = [];
   let category = null;
   // Bara ledningen och boten ser loggarna, och bara boten skriver i dem
-  const ow = [
+  const ow = allowedOverwrites(guild, [
     { id: guild.roles.everyone.id, deny: [P.ViewChannel], type: OverwriteType.Role },
     ...leaders.map((id) => ({ id, allow: [P.ViewChannel, P.ReadMessageHistory], deny: [P.SendMessages], type: OverwriteType.Role })),
     { id: me.id, allow: BOT_ALLOW, type: OverwriteType.Member },
-  ];
+  ]);
 
   for (const log of LOGS) {
     let channelId = current(guild, log.key);
@@ -81,7 +81,7 @@ async function doEnsureLogs(guild) {
       result.push(`🔗 ${log.plain}: kopplad till ${existing}`);
     } else {
       if (!category) {
-        category = guild.channels.cache.find((c) => c.type === ChannelType.GuildCategory && c.name.toLowerCase() === CATEGORY.toLowerCase());
+        category = guild.channels.cache.find((c) => c.type === ChannelType.GuildCategory && c.name.toLowerCase() === CATEGORY.toLowerCase() && categoryOk(guild, c));
         if (!category) {
           category = await guild.channels.create({
             name: CATEGORY, type: ChannelType.GuildCategory, permissionOverwrites: ow, reason: 'IBRP Polisbot: loggkanaler',
