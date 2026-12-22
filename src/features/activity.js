@@ -39,7 +39,9 @@ function weekRec(s, wk) {
 }
 
 function pruneWeeks(s) {
-  const keys = Object.keys(s.weeks).sort();
+  const keys = Object.keys(s.weeks);
+  if (keys.length <= 60) return;
+  keys.sort();
   while (keys.length > 60) delete s.weeks[keys.shift()];
 }
 
@@ -91,7 +93,9 @@ function unrecord(g, id, start, end, ms) {
 function addDay(s, day, ms) {
   s.days ??= {};
   s.days[day] = Math.max(0, (s.days[day] || 0) + ms);
-  const keys = Object.keys(s.days).sort();
+  const keys = Object.keys(s.days);
+  if (keys.length <= 70) return;
+  keys.sort();
   while (keys.length > 70) delete s.days[keys.shift()];
 }
 
@@ -123,11 +127,12 @@ function adjust(g, id, ms) {
 function dayHours(g, fromDate, userId = null) {
   const out = [];
   const today = t.todayStr();
+  const who = userId ? [g.stats[userId]] : Object.values(g.stats);
   for (let i = 0; i < 7; i++) {
     const day = t.addDays(fromDate, i);
     let ms = 0;
-    for (const [id, s] of Object.entries(g.stats)) if (!userId || id === userId) ms += s.days?.[day] || 0;
-    if (day === today) for (const id of Object.keys(g.duty)) if (!userId || id === userId) ms += liveMs(g, id);
+    for (const s of who) ms += s?.days?.[day] || 0;
+    if (day === today) for (const id of userId ? [userId] : Object.keys(g.duty)) ms += liveMs(g, id);
     out.push({ day, ms });
   }
   return out;

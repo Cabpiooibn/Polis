@@ -7,6 +7,8 @@ const path = require('path');
 const DATA = path.join(__dirname, '..', 'data');
 // Finns filen vid start dog boten innan den hann logga in förra gången – då startas den på det vanliga sättet
 const MARK = path.join(DATA, '.latt-start');
+// Lämna tillbaka minnet direkt när en bild är klar i stället för att spara det till senare
+const MEMORY = { MALLOC_ARENA_MAX: '2', MALLOC_MMAP_THRESHOLD_: '65536', MALLOC_TRIM_THRESHOLD_: '131072' };
 const FLAGS = ['--max-semi-space-size=2', '--max-old-space-size=300'];
 
 function clearMark() {
@@ -20,8 +22,7 @@ function light() {
     fs.mkdirSync(DATA, { recursive: true });
     fs.writeFileSync(MARK, new Date().toISOString());
     process.emitWarning = () => {}; // node varnar för att execve är nytt
-    // MALLOC_ARENA_MAX: lämnar tillbaka minne efter bilderna i stället för att spara det per tråd
-    process.execve(process.execPath, [process.execPath, ...FLAGS, path.join(__dirname, 'bot.js')], { ...process.env, POLISBOT_LATT: '1', MALLOC_ARENA_MAX: '2' });
+    process.execve(process.execPath, [process.execPath, ...FLAGS, path.join(__dirname, 'bot.js')], { ...process.env, ...MEMORY, POLISBOT_LATT: '1' });
   } catch (err) {
     clearMark();
     console.warn('Den lätta starten gick inte, startar på det vanliga sättet:', err.message);

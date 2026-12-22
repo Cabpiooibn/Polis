@@ -34,6 +34,8 @@ function panelMessage(guild) {
   return { embeds: [...brand.topEmbeds, e], components: [row], files: brand.files };
 }
 
+const byFrom = (a, b) => (a.from < b.from ? -1 : a.from > b.from ? 1 : 0); // datum som text, "ÅÅÅÅ-MM-DD"
+
 // ---------- Inaktivitetskalender ----------
 const CAL_DAYS = 28;
 
@@ -49,8 +51,8 @@ async function calendarRows(guild, g, from, to, withPending) {
     byUser.get(r.userId).push({ from: r.from, to: end, status: r.status });
   }
   // först de som är borta nu/snart – profilbilder hämtas bara för de 14 som syns på bilden
-  const list = [...byUser.entries()].map(([id, spans]) => ({ id, spans: spans.sort((a, b) => a.from.localeCompare(b.from)) }))
-    .sort((a, b) => a.spans[0].from.localeCompare(b.spans[0].from));
+  const list = [...byUser.entries()].map(([id, spans]) => ({ id, spans: spans.sort(byFrom) }))
+    .sort((a, b) => byFrom(a.spans[0], b.spans[0]));
   return Promise.all(list.map(async (r, i) => {
     const m = guild.members.cache.get(r.id) ?? (i < 14 ? await fetchMember(guild, r.id) : null);
     const avatar = m && i < 14 ? await cards.loadAvatar(cards.avatarUrl(m.user)).catch(() => null) : null;
@@ -485,7 +487,7 @@ async function handleList(interaction) {
   const today = t.todayStr();
   const list = Object.values(g.inactivity)
     .filter((r) => r.status === 'approved' && r.to >= today)
-    .sort((a, b) => a.from.localeCompare(b.from));
+    .sort(byFrom);
   const now = list.filter((r) => r.from <= today);
   const later = list.filter((r) => r.from > today);
   const line = (r) => `• <@${r.userId}> – ${t.prettyDate(r.from)} – ${t.prettyDate(r.to)}`;

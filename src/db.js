@@ -8,6 +8,7 @@ const COPIES = path.join(DIR, 'kopior'); // en kopia per dag, de 7 senaste spara
 
 let data = { guilds: {} };
 let timer = null;
+let whole = false; // filen på disken är hel: den gick att läsa in, eller så är den skriven av boten
 
 function read(file) {
   const d = JSON.parse(fs.readFileSync(file, 'utf8'));
@@ -22,7 +23,9 @@ const copies = () => { // senaste först
 function load() {
   try {
     data = read(FILE);
+    whole = true;
   } catch (err) {
+    whole = false;
     data = { guilds: {} };
     if (err.code === 'ENOENT') return; // första starten
     console.error(`[db] Kunde inte läsa db.json (${err.message}).`);
@@ -46,8 +49,7 @@ function dailyCopy() {
   copyDay = day;
   try {
     const dest = path.join(COPIES, `db-${day}.json`);
-    if (fs.existsSync(dest) || !fs.existsSync(FILE)) return;
-    read(FILE); // kopiera aldrig en trasig fil
+    if (!whole || fs.existsSync(dest) || !fs.existsSync(FILE)) return; // kopiera aldrig en trasig fil
     fs.mkdirSync(COPIES, { recursive: true });
     fs.copyFileSync(FILE, dest);
     for (const old of copies().slice(7)) fs.rmSync(path.join(COPIES, old), { force: true });
@@ -107,6 +109,7 @@ function flush() {
   const tmp = `${FILE}.tmp`;
   fs.writeFileSync(tmp, JSON.stringify(data)); // utan radbrytningar: hälften så stor fil och dubbelt så snabbt
   fs.renameSync(tmp, FILE);
+  whole = true;
 }
 
 // Sparar senast 400 ms efter första ändringen – skjuts inte upp hur mycket som än händer.

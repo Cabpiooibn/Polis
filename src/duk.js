@@ -95,7 +95,10 @@ function take(bytes) {
 }
 function give(buf) {
   if (spare.length < 2) spare.push(buf);
+  clearTimeout(tidy);
+  tidy = setTimeout(() => { spare.length = 0; }, 60000).unref(); // ingen har tittat på en bild på en minut: lämna tillbaka minnet
 }
+let tidy = null;
 
 class Duk {
   constructor(width, height) {
@@ -189,25 +192,41 @@ class Duk {
     for (let i = 0; i < p.length; i += 2) pts.push([p[i], p[i + 1]]);
     const ys = pts.map((q) => q[1]);
     const cov = new Float32Array(this.width + 2);
+    const n = pts.length;
+    const from = new Float64Array(4); const to = new Float64Array(4);
     for (let j = Math.max(0, Math.floor(Math.min(...ys))); j < Math.min(this.height, Math.ceil(Math.max(...ys))); j++) {
       cov.fill(0);
       let lo = this.width; let hi = 0;
-      for (const sub of [0.125, 0.375, 0.625, 0.875]) {
-        const y = j + sub;
+      let inL = 0; let inR = this.width; // mellan dem är alla fyra delraderna helt täckta
+      for (let q = 0; q < 4; q++) {
+        const y = j + 0.125 + q * 0.25;
         let a = Infinity; let b = -Infinity;
-        pts.forEach(([x1, y1], i) => {
-          const [x2, y2] = pts[(i + 1) % pts.length];
-          if ((y1 <= y) === (y2 <= y)) return;
-          const x = x1 + ((y - y1) / (y2 - y1)) * (x2 - x1);
-          a = Math.min(a, x); b = Math.max(b, x);
-        });
-        a = Math.max(0, a); b = Math.min(this.width, b);
+        for (let k = 0; k < n; k++) {
+          const p1 = pts[k]; const p2 = pts[k + 1 === n ? 0 : k + 1];
+          if ((p1[1] <= y) === (p2[1] <= y)) continue;
+          const x = p1[0] + ((y - p1[1]) / (p2[1] - p1[1])) * (p2[0] - p1[0]);
+          if (x < a) a = x;
+          if (x > b) b = x;
+        }
+        from[q] = Math.max(0, a); to[q] = Math.min(this.width, b);
+        inL = Math.max(inL, Math.ceil(from[q])); inR = Math.min(inR, Math.floor(to[q]));
+      }
+      const solid = inR > inL;
+      if (solid) this.span(j, inL, inR, c);
+      for (let q = 0; q < 4; q++) {
+        const a = from[q]; const b = to[q];
         if (!(b > a)) continue;
         const i0 = Math.floor(a); const i1 = Math.min(this.width - 1, Math.floor(b));
         lo = Math.min(lo, i0); hi = Math.max(hi, i1);
-        for (let i = i0; i <= i1; i++) cov[i] += (Math.min(b, i + 1) - Math.max(a, i)) / 4;
+        for (let i = i0; i <= i1; i++) {
+          if (solid && i === inL) { i = inR - 1; continue; }
+          cov[i] += (Math.min(b, i + 1) - Math.max(a, i)) / 4;
+        }
       }
-      for (let i = lo; i <= hi; i++) if (cov[i] > 0.002) this.dot((j * this.width + i) * 4, c, Math.min(1, cov[i]));
+      for (let i = lo; i <= hi; i++) {
+        if (solid && i === inL) i = inR - 1;
+        else if (cov[i] > 0.002) this.dot((j * this.width + i) * 4, c, Math.min(1, cov[i]));
+      }
     }
   }
 
@@ -299,6 +318,7 @@ function resize(src, w, h, round = false) {
 // ---------- PNG ----------
 const crcTable = new Uint32Array(256).map((_, n) => { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; return c >>> 0; });
 function crc(buf) {
+  if (zlib.crc32) return zlib.crc32(buf); // finns från node 22.2 och är mycket snabbare
   let c = 0xffffffff;
   for (let i = 0; i < buf.length; i++) c = crcTable[(c ^ buf[i]) & 255] ^ (c >>> 8);
   return (c ^ 0xffffffff) >>> 0;
@@ -312,28 +332,31 @@ function chunk(type, data) {
   return out;
 }
 
-// Packningen görs utanför botens egen tråd, så den stoppar inget
+// Packningen görs utanför botens egen tråd, så den stoppar inget.
+// Raderna skrivs om på plats i dukens eget minne (3 byte per pixel i stället för 4), så det behövs inget extra till dem.
 async function toPng(duk) {
-  const { width, height, data } = duk;
+  const { width, height, data, px } = duk;
   const line = width * 3 + 1;
-  const rawBuf = take(line * height);
-  const raw = rawBuf.subarray(0, line * height);
+  let cur = new Uint32Array(width); let up = new Uint32Array(width);
   for (let y = 0; y < height; y++) {
-    let o = y * line; let s = y * width * 4;
-    raw[o++] = y ? 2 : 0; // 2 = skillnaden mot raden ovanför: stora enfärgade ytor blir nästan inget
-    const up = s - width * 4;
-    for (let x = 0, u = up; x < width; x++, s += 4, u += 4) {
-      raw[o++] = y ? data[s] - data[u] : data[s];
-      raw[o++] = y ? data[s + 1] - data[u + 1] : data[s + 1];
-      raw[o++] = y ? data[s + 2] - data[u + 2] : data[s + 2];
+    cur.set(px.subarray(y * width, (y + 1) * width));
+    let o = y * line;
+    data.fill(0, o, o + line);
+    data[o++] = y ? 2 : 0; // 2 = skillnaden mot raden ovanför: stora enfärgade ytor blir nästan inget
+    for (let x = 0; x < width; x++, o += 3) {
+      const a = cur[x]; const b = up[x]; // första raden jämförs med noll
+      if (a === b) continue;
+      data[o] = (a & 255) - (b & 255);
+      data[o + 1] = ((a >>> 8) & 255) - ((b >>> 8) & 255);
+      data[o + 2] = ((a >>> 16) & 255) - ((b >>> 16) & 255);
     }
+    [cur, up] = [up, cur];
   }
   const head = Buffer.alloc(13);
   head.writeUInt32BE(width, 0); head.writeUInt32BE(height, 4);
   head[8] = 8; head[9] = 2; // 8 bitar, RGB
-  const packed = await deflate(raw, { level: 6 });
+  const packed = await deflate(data.subarray(0, line * height), { level: 4 });
   give(duk.buf); // bilden är klar – minnet kan användas till nästa
-  give(rawBuf);
   return Buffer.concat([
     Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), chunk('IHDR', head), chunk('IDAT', packed), chunk('IEND', Buffer.alloc(0)),
   ]);

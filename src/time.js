@@ -4,20 +4,30 @@ const DAY = 86400000;
 
 const pad = (n) => String(n).padStart(2, '0');
 
-const fmt = new Intl.DateTimeFormat('sv-SE', {
-  timeZone: TZ, year: 'numeric', month: '2-digit', day: '2-digit',
-  hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
-});
+// Sommartid i Sverige (samma regel i hela EU): från sista söndagen i mars till sista söndagen i oktober, kl. 01:00 UTC.
+// Räknas ut här i stället för med Intl, som tar en halv sekund och flera MB bara att ladda in.
+const lastSunday = (y, month) => { // månad 0–11, båda har 31 dagar
+  const last = new Date(Date.UTC(y, month, 31));
+  return Date.UTC(y, month, 31 - last.getUTCDay(), 1);
+};
+const summers = new Map(); // år → [börjar, slutar]
+function offset(ms) {
+  const y = new Date(ms).getUTCFullYear();
+  if (!summers.has(y)) summers.set(y, [lastSunday(y, 2), lastSunday(y, 9)]);
+  const [from, to] = summers.get(y);
+  return ms >= from && ms < to ? 7200000 : 3600000;
+}
 
-// Datum och klockslag i svensk tid. Uträkningen är långsam, så varje minut räknas bara ut en gång.
+// Datum och klockslag i svensk tid. Varje minut räknas bara ut en gång.
 const known = new Map();
 function parts(date = new Date()) {
   const minute = Math.floor(date / 60000);
   let p = known.get(minute);
   if (!p) {
-    const o = {};
-    for (const x of fmt.formatToParts(date)) o[x.type] = x.value;
-    p = Object.freeze({ y: +o.year, m: +o.month, d: +o.day, h: +o.hour, min: +o.minute });
+    const ms = minute * 60000;
+    if (!Number.isFinite(ms)) throw new RangeError('Ogiltigt datum');
+    const l = new Date(ms + offset(ms));
+    p = Object.freeze({ y: l.getUTCFullYear(), m: l.getUTCMonth() + 1, d: l.getUTCDate(), h: l.getUTCHours(), min: l.getUTCMinutes() });
     if (known.size > 1500) known.clear();
     known.set(minute, p);
   }
