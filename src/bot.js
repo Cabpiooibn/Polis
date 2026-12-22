@@ -147,11 +147,13 @@ function consoleCommands() {
       } catch (err) {
         console.error(`❌ Uppdateringen misslyckades: ${err.message}\n   Boten kör vidare som vanligt.`);
       }
+    } else if (['stop', 'stopp', 'avsluta', 'exit'].includes(cmd)) {
+      shutdown(); // en del hostar skickar "stop" i konsolen när man trycker Stop
     } else if (cmd === 'version') {
       console.log(`Version v${updater.currentVersion()}`);
       checkForUpdate();
     } else if (['hjälp', 'help', '?'].includes(cmd)) {
-      console.log('Kommandon i konsolen:\n  uppdatera          hämta senaste versionen och starta om\n  uppdatera tvinga   installera om även om du har senaste\n  version            visa versionen');
+      console.log('Kommandon i konsolen:\n  uppdatera          hämta senaste versionen och starta om\n  uppdatera tvinga   installera om även om du har senaste\n  version            visa versionen\n  stop               spara och stäng av');
     } else {
       console.log(`Okänt kommando "${cmd}". Skriv  hjälp  för att se vad som finns.`);
     }
@@ -159,10 +161,14 @@ function consoleCommands() {
 }
 consoleCommands();
 
+let shuttingDown = false;
 function shutdown() {
+  if (shuttingDown) return;
+  shuttingDown = true;
   console.log('Stänger av – sparar data...');
   try { db.flush(); } catch (err) { console.error(err); }
-  client.destroy().finally(() => process.exit(0));
+  setTimeout(() => process.exit(0), 3000).unref(); // om Discord inte svarar på utloggningen
+  Promise.resolve(client.destroy()).catch(() => {}).finally(() => process.exit(0));
 }
 process.on('SIGINT', shutdown);
 process.on('SIGTERM', shutdown);

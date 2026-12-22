@@ -409,8 +409,8 @@ async function tick(client) {
         const stillInactive = Object.values(g.inactivity).some((r) => r !== rec && r.userId === rec.userId
           && r.status === 'approved' && r.from <= today && r.to >= today);
         const member = await fetchMember(guild, rec.userId);
-        if (member && !stillInactive && !(await removeRole(member, g.config.inactivity?.role, `Inaktivitet #${rec.id} slut`))) {
-          queueRole(g, rec.userId, g.config.inactivity?.role, false, 'inact'); // försök igen om en minut
+        if (!stillInactive && (!member || !(await removeRole(member, g.config.inactivity?.role, `Inaktivitet #${rec.id} slut`)))) {
+          queueRole(g, rec.userId, g.config.inactivity?.role, false, 'inact'); // försök igen om en minut (har hen lämnat glöms det)
         }
         if (member) {
           member.send(`👋 Din inaktivitet i **${guild.name}** är slut. Välkommen tillbaka!`).catch(() => {});
@@ -444,7 +444,7 @@ async function endEarly(guild, userId, why) {
   await updatePanel(guild).catch(() => {});
   if (!upcoming.some((r) => r.from <= today)) {
     const member = await fetchMember(guild, userId);
-    if (!(await removeRole(member, g.config.inactivity?.role, 'Inaktivitet avslutad i förtid'))) queueRole(g, userId, g.config.inactivity?.role, false, 'inact');
+    if (!member || !(await removeRole(member, g.config.inactivity?.role, 'Inaktivitet avslutad i förtid'))) queueRole(g, userId, g.config.inactivity?.role, false, 'inact');
   }
   return true;
 }

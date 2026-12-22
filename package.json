@@ -1,6 +1,6 @@
 {
   "name": "ibrp-polisbot",
-  "version": "5.9.2",
+  "version": "5.9.3",
   "description": "Discord-bot för IBRP Polismyndigheten: välkomst, tjänstetid, aktivitetskrav och inaktivitet",
   "main": "index.js",
   "private": true,

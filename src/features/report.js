@@ -8,7 +8,7 @@ const cards = require('../cards');
 const look = require('../look');
 const t = require('../time');
 const {
-  COLORS, EPHEMERAL, embed, send, bar, fit, addRole, removeRole, fetchMember, shrinkEmbeds, fetchTextChannel, removeOldPanels,
+  COLORS, EPHEMERAL, embed, send, bar, fit, addRole, removeRole, queueRole, fetchMember, shrinkEmbeds, fetchTextChannel, removeOldPanels,
   ensureBotAccess, quickButtons, fetchAllMembers,
 } = require('../util');
 const watch = require('./watch');
@@ -227,8 +227,14 @@ async function giveMvp(guild, g) {
     const role = guild.roles.cache.get(r.mvpRole);
     if (role) {
       await fetchAllMembers(guild);
-      for (const m of role.members.values()) if (m.id !== winner) await removeRole(m, r.mvpRole, 'Ny veckans polis');
-      if (winner) await addRole(await fetchMember(guild, winner), r.mvpRole, 'Veckans polis');
+      g.mvp = winner ? { week: t.prevWeekKey(), userId: winner } : null; // före rollerna, så att ett nytt försök vet vem som ska ha den
+      for (const m of role.members.values()) {
+        if (m.id !== winner && !(await removeRole(m, r.mvpRole, 'Ny veckans polis'))) queueRole(g, m.id, r.mvpRole, false, 'mvp');
+      }
+      if (winner) {
+        const wm = await fetchMember(guild, winner);
+        if (!wm || !(await addRole(wm, r.mvpRole, 'Veckans polis'))) queueRole(g, winner, r.mvpRole, true, 'mvp');
+      }
     }
   }
   g.mvp = winner ? { week: t.prevWeekKey(), userId: winner } : null;

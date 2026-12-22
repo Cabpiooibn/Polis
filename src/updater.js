@@ -168,6 +168,7 @@ function restart(beforeExit) {
   console.log('\n🔄 Startar om för att använda den nya versionen (det här är inget fel).');
   console.log('   Kommer boten inte tillbaka inom en minut: tryck Start i panelen.\n');
   setTimeout(async () => {
+    setTimeout(() => process.exit(1), 5000).unref(); // startar om även om utloggningen från Discord hänger sig
     try { await beforeExit?.(); } catch { /* ignorera */ }
     process.exit(1);
   }, 1500);

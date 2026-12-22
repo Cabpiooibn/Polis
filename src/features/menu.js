@@ -477,7 +477,8 @@ async function handleComponent(interaction) {
     // Visa bara för dig – inget skickas i kanalen
     await interaction.deferReply({ flags: EPHEMERAL });
     const w = await welcome.buildWelcome(interaction.member, g.config.welcome);
-    await interaction.editReply({ ...w, content: `-# Förhandsvisning – så här ser det ut i <#${g.config.welcome?.channel}> när någon går med.\n${w.content ?? ''}`, allowedMentions: { parse: [] } });
+    const where = g.config.welcome?.channel ? ` i <#${g.config.welcome.channel}>` : '';
+    await interaction.editReply({ ...w, content: `-# Förhandsvisning – så här ser det ut${where} när någon går med.\n${w.content ?? ''}`, allowedMentions: { parse: [] } });
     return null;
   }
   return null;
@@ -513,9 +514,12 @@ async function handleModal(interaction) {
   if (kind === 'dutyTimes') {
     const check = num(f('check'), 0, 12); const max = num(f('max'), 1, 24);
     if (check === null || max === null) return reply(dutyView(guild, '❌ Skriv siffror: "Är du kvar?" 0–12 h och längsta pass 1–24 h.'));
+    if (check > 0 && check < 0.5) return reply(dutyView(guild, '❌ "Är du kvar?" kan som tätast frågas var 30:e minut (0,5). Skriv 0 för att stänga av den.'));
     g.config.duty = { ...(g.config.duty || {}), checkHours: check, maxHours: max };
     db.save();
-    return reply(dutyView(guild, '✅ Tiderna är sparade.'));
+    return reply(dutyView(guild, check && check >= max
+      ? `✅ Sparat. ⚠️ "Är du kvar?" (${check} h) kommer aldrig hinna frågas eftersom passet stämplas ut vid ${max} h.`
+      : '✅ Tiderna är sparade.'));
   }
   if (kind === 'dutyRemind') {
     const raw = num(f('every'), 0, 12);

@@ -312,7 +312,8 @@ async function clockOut(guild, userId, {
   const after = (async () => {
     schedulePanel(guild);
     const member = await fetchMember(guild, userId);
-    if (!(await removeRole(member, cfg(g).role, 'Gick ur tjänst'))) queueRole(g, userId, cfg(g).role, false, 'duty');
+    // gick det inte att hämta personen eller ta bort rollen (Discord strular) försöker boten igen om en minut
+    if (!member || !(await removeRole(member, cfg(g).role, 'Gick ur tjänst'))) queueRole(g, userId, cfg(g).role, false, 'duty');
     if (d.check) await closeCheck(guild, d.check, reason === 'check' ? '⏱️ Du svarade inte, så du stämplades ut automatiskt.' : '🔴 Du är utstämplad.');
     let line = `🔴 <@${userId}> gick **ur tjänst** · pass **${t.formatDuration(ms)}** · veckan ${t.formatDuration(week)}`;
     if (reason) line = `⏱️ <@${userId}> stämplades ut automatiskt (${OUT_REASONS[reason]}) · pass **${t.formatDuration(ms)}**`;
@@ -840,16 +841,22 @@ async function tick(client) {
   }
 }
 
-// Roller som inte gick att ge/ta bort förut – försök igen om det fortfarande ska vara så (ge upp efter ett dygn)
+// Roller som inte gick att ge/ta bort förut – försök igen om det fortfarande ska vara så.
+// Ger upp efter 120 försök (två timmar när boten är igång) – räknas i försök, inte tid, så att en avstängd bot inte gör att det glöms.
 async function retryRoles(guild, g) {
   if (!g.roleRetry?.length) return;
   const today = t.todayStr();
   const keep = [];
   for (const x of g.roleRetry) {
-    const shouldHave = x.kind === 'duty' ? Boolean(g.duty[x.userId]) : lazyInactivity().inactiveDuring(g, x.userId, today, today, true);
-    if (shouldHave !== x.want || Date.now() - x.since > 24 * H || !guild.roles.cache.has(x.roleId)) continue; // inte aktuellt längre
-    const member = await fetchMember(guild, x.userId);
-    if (!member) continue; // har lämnat servern
+    const shouldHave = x.kind === 'duty' ? Boolean(g.duty[x.userId])
+      : x.kind === 'mvp' ? g.mvp?.userId === x.userId
+        : lazyInactivity().inactiveDuring(g, x.userId, today, today, true);
+    if (shouldHave !== x.want || !guild.roles.cache.has(x.roleId)) continue; // inte aktuellt längre
+    x.tries = (x.tries || 0) + 1;
+    if (x.tries > 120) { console.warn(`[${guild.name}] Gav upp att ${x.want ? 'ge' : 'ta bort'} rollen ${x.roleId} för ${x.userId}.`); continue; }
+    const member = guild.members.cache.get(x.userId) ?? await guild.members.fetch(x.userId).catch((err) => (err.code === 10007 ? 'gone' : null));
+    if (member === 'gone') continue; // har lämnat servern
+    if (!member) { keep.push(x); continue; } // Discord svarade inte – försök igen nästa minut
     const ok = x.want ? await addRole(member, x.roleId, 'Försöker igen') : await removeRole(member, x.roleId, 'Försöker igen');
     if (!ok) keep.push(x);
   }
