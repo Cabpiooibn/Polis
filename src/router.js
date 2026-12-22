@@ -66,12 +66,14 @@ async function isBotOwner(interaction) {
   if (interaction.user.id === interaction.guild.ownerId) return true;
   if (isManager(interaction.member, db.guild(interaction.guild.id))) return true;
   try {
-    const app = await interaction.client.application.fetch();
-    const owner = app.owner;
+    // botens ägare i Developer Portal – hämtas en gång i timmen
+    if (!appOwner || Date.now() - appOwner.at > 3600000) appOwner = { at: Date.now(), owner: (await interaction.client.application.fetch()).owner };
+    const { owner } = appOwner;
     if (owner?.members) return owner.members.has(interaction.user.id);
     return owner?.id === interaction.user.id;
   } catch { return false; }
 }
+let appOwner = null;
 
 async function handleUpdate(interaction, ctx = {}) {
   if (!(await isBotOwner(interaction))) {

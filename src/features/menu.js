@@ -69,6 +69,7 @@ function roleIssues(guild, c) {
     if (problem) out.push(`${name}: ${problem}`);
   }
   if (c.req?.role && !guild.roles.cache.has(c.req.role)) out.push('Polisrollen finns inte längre – välj en ny under 🎯 Veckomål.');
+  if (c.req?.role && (c.managerRoles || []).includes(c.req.role)) out.push('Polisrollen är vald som ledning – då kan alla poliser ändra allt. Välj ledningens egen roll under 👑 Ledning.');
   return out;
 }
 
@@ -317,8 +318,8 @@ async function handleComponent(interaction) {
     const notes = [];
     if (key === 'managerRoles') {
       // @everyone kan inte vara ledning – då skulle alla kunna ändra allt
-      const safe = values.filter((id) => id !== guild.id && !guild.roles.cache.get(id)?.managed);
-      if (safe.length < values.length) notes.push('⚠️ @everyone och botroller kan inte vara ledning – de hoppades över.');
+      const safe = values.filter((id) => id !== guild.id && !guild.roles.cache.get(id)?.managed && id !== g.config.req?.role);
+      if (safe.length < values.length) notes.push('⚠️ @everyone, botroller och polisrollen kan inte vara ledning – de hoppades över.');
       g.config.managerRoles = safe;
     } else if (ARRAY_KEYS.has(key)) {
       const [section, field] = key.split('.');

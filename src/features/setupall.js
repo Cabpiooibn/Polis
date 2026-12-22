@@ -180,16 +180,16 @@ async function run(interaction, options = interaction.options) {
   const mvpRole = await roleOf(null, c.req?.mvpRole, ROLES.mvp);
 
   let leadOpt = options.getRole('ledningsroll');
-  if (leadOpt && (leadOpt.id === guild.id || leadOpt.managed)) { // @everyone eller en botroll kan inte vara ledning
-    fix.push('@everyone och botroller kan inte vara ledning – välj en riktig ledningsroll med `ledningsroll:`.');
+  if (leadOpt && (leadOpt.id === guild.id || leadOpt.managed || leadOpt.id === polis.id)) { // då skulle alla bli ledning
+    fix.push('@everyone, botroller och polisrollen kan inte vara ledning – välj ledningens egen roll med `ledningsroll:`.');
     leadOpt = null;
   }
-  const curLead = managerRoles(g).filter((id) => guild.roles.cache.has(id));
+  const curLead = managerRoles(g).filter((id) => guild.roles.cache.has(id) && id !== polis.id);
   let lead;
   let leadFound = false;
   if (leadOpt) lead = [...new Set([leadOpt.id, ...curLead])].slice(0, 5);
   else if (curLead.length) lead = curLead;
-  else { lead = findRoles(guild, ROLES.lead.find).slice(0, 5).map((r) => r.id); leadFound = lead.length > 0; }
+  else { lead = findRoles(guild, ROLES.lead.find).filter((r) => r.id !== polis.id).slice(0, 5).map((r) => r.id); leadFound = lead.length > 0; }
   let leadCreated = false;
   if (!lead.length) {
     // Ingen ledningsroll alls (t.ex. efter att servern tömts) – skapa en så att ledningens kanaler syns för någon
@@ -282,7 +282,7 @@ async function run(interaction, options = interaction.options) {
     }
   };
 
-  const dutyCh = await channelOf(options.getChannel('tjänstkanal'), c.duty?.panelChannel, 'duty');
+  const dutyCh = await channelOf(options.getChannel('tjänstekanal'), c.duty?.panelChannel, 'duty');
   const inactCh = await channelOf(options.getChannel('inaktivitetskanal'), c.inactivity?.panelChannel, 'inact');
   const review = await channelOf(options.getChannel('granskningskanal'), c.inactivity?.reviewChannel, 'review');
   const reportCh = await channelOf(options.getChannel('rapportkanal'), c.req?.channel, 'report');

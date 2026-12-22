@@ -71,6 +71,7 @@ async function handle(interaction, sub) {
   if (role.managed) return done(`❌ ${role} styrs av en annan bot eller integration och går inte att använda.`, COLORS.red);
 
   if (sub === 'ledningsroll') {
+    if (role.id === g.config.req?.role) return done(`❌ ${role} är polisrollen – då skulle alla poliser bli ledning. Välj ledningens egen roll.`, COLORS.red);
     const roles = managerRoles(g).filter((id) => id !== role.id);
     if (roles.length >= 5) return done('❌ Det finns redan 5 ledningsroller. Ta bort någon under 👑 Ledning i `/inställningar` först.', COLORS.red);
     g.config.managerRoles = [...roles, role.id];
