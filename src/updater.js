@@ -145,7 +145,7 @@ function apply(files) {
 
 let running = false;
 /** Returnerar { updated, from, to, oldLabel, label, files, removed } */
-async function update({ force = false } = {}) {
+async function update({ force = false, beforeApply = null } = {}) {
   if (running) throw new Error('En uppdatering pågår redan.');
   running = true;
   try {
@@ -153,6 +153,7 @@ async function update({ force = false } = {}) {
     const oldLabel = label();
     const { files, version, label: newLabel } = await fetchRelease();
     if (!force && compare(version, from) <= 0) return { updated: false, from, to: version, oldLabel, label: oldLabel };
+    await beforeApply?.(); // filerna byts först precis innan omstarten
     const removed = apply(files);
     return {
       updated: true, from, to: version, oldLabel, label: newLabel, files: files.size, removed,
@@ -167,8 +168,15 @@ async function latestVersion() {
   return pkg.version;
 }
 
+// Panelen (Pterodactyl) startar inte en bot som gått ner två gånger inom 60 sekunder – då förblir den avstängd.
+// Hur länge måste boten vänta innan den får starta om? (ms, 0 om den varit igång länge nog)
+const hostWait = () => Math.max(0, Math.ceil(70000 - process.uptime() * 1000));
+
 // Starta om så att den nya koden laddas. Panelen startar boten igen av sig själv.
+let restarting = false;
 function restart(beforeExit) {
+  if (restarting) return;
+  restarting = true;
   console.log('\n🔄 Startar om för att använda den nya versionen (det här är inget fel).');
   console.log('   Kommer boten inte tillbaka inom en minut: tryck Start i panelen.\n');
   setTimeout(async () => {
@@ -179,5 +187,5 @@ function restart(beforeExit) {
 }
 
 module.exports = {
-  update, latestVersion, currentVersion, label, compare, restart, parseTar, clean, allowed, REPO,
+  update, latestVersion, currentVersion, label, compare, restart, hostWait, parseTar, clean, allowed, REPO,
 };

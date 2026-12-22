@@ -53,7 +53,15 @@ async function runUpdate(force, say) {
 
 async function doUpdate(force, say) {
   say('⏳ Hämtar senaste versionen från GitHub...');
-  const r = await updater.update({ force });
+  const r = await updater.update({
+    force,
+    beforeApply: async () => {
+      const ms = updater.hostWait();
+      if (!ms) return;
+      say(`⏳ Uppdateringen är hämtad. Boten startade nyss, så den startar om först om ${Math.ceil(ms / 1000)} sekunder (annars låter hosten den vara avstängd). Du behöver inte göra något.`);
+      await new Promise((res) => { setTimeout(res, ms); });
+    },
+  });
   if (!r.updated) {
     say(`✅ Du har redan den senaste (${r.label}).`);
     return false;
@@ -86,7 +94,11 @@ async function handleUpdate(interaction, ctx = {}) {
   await interaction.deferReply({ flags: EPHEMERAL });
   try {
     let last = '';
-    const updated = await runUpdate(force, (t) => { last = t; console.log(t); });
+    const updated = await runUpdate(force, (t) => {
+      last = t;
+      console.log(t);
+      if (t.startsWith('⏳')) interaction.editReply(t).catch(() => {}); // visa direkt vad som händer
+    });
     if (!updated) return interaction.editReply(last);
     await interaction.editReply(`${last}\n🔄 Boten startar om nu och är tillbaka om ungefär en halv minut.`);
     updater.restart(ctx.saveAndClose);
