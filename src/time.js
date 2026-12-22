@@ -9,11 +9,19 @@ const fmt = new Intl.DateTimeFormat('sv-SE', {
   hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
 });
 
-// Datum och klockslag i svensk tid
+// Datum och klockslag i svensk tid. Uträkningen är långsam, så varje minut räknas bara ut en gång.
+const known = new Map();
 function parts(date = new Date()) {
-  const o = {};
-  for (const p of fmt.formatToParts(date)) o[p.type] = p.value;
-  return { y: +o.year, m: +o.month, d: +o.day, h: +o.hour, min: +o.minute };
+  const minute = Math.floor(date / 60000);
+  let p = known.get(minute);
+  if (!p) {
+    const o = {};
+    for (const x of fmt.formatToParts(date)) o[x.type] = x.value;
+    p = Object.freeze({ y: +o.year, m: +o.month, d: +o.day, h: +o.hour, min: +o.minute });
+    if (known.size > 5000) known.clear();
+    known.set(minute, p);
+  }
+  return p;
 }
 
 function isoWeekOf(y, m, d) {

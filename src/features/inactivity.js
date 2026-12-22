@@ -8,8 +8,8 @@ const cards = require('../cards');
 const look = require('../look');
 const t = require('../time');
 const {
-  COLORS, EPHEMERAL, embed, send, addRole, removeRole, queueRole, fetchMember, isManager, dm, fetchTextChannel, removeOldPanels, sendFirst,
-  ensureBotAccess, fit, inOrder,
+  COLORS, EPHEMERAL, embed, addRole, removeRole, queueRole, fetchMember, isManager, dm, fetchTextChannel, removeOldPanels, sendFirst,
+  ensureBotAccess, fit, inOrder, sendLog,
 } = require('../util');
 
 const MAX_DAYS = 120;
@@ -108,16 +108,13 @@ async function updatePanel(guild) {
   const ch = await fetchTextChannel(guild, panelChannel);
   if (!ch) return;
   let gone = false;
-  const msg = await ch.messages.fetch(panelMessageId).catch((err) => { gone = err.code === 10008; return null; });
-  // en raderad panel kan ligga kvar i botens minne – då märks det först när den ska ändras
-  if (msg) await msg.edit({ ...(await panelPayload(guild)), attachments: [] }).catch((err) => { gone = err.code === 10008; });
+  await ch.messages.edit(panelMessageId, { ...(await panelPayload(guild)), attachments: [] }).catch((err) => { gone = err.code === 10008; });
   if (gone && g.config.inactivity?.panelMessageId === panelMessageId) await postPanel(guild, ch).catch(() => {}); // panelen raderad – lägg upp en ny
 }
 
 // Inaktivitetsloggen
 async function logInact(guild, color, text) {
-  const ch = db.guild(guild.id).config.inactivity?.logChannel;
-  if (ch) await send(guild, ch, { embeds: [embed(guild, color).setDescription(text)], allowedMentions: { parse: [] } });
+  await sendLog(guild, db.guild(guild.id).config.inactivity?.logChannel, embed(guild, color).setDescription(text));
 }
 
 function formModal() {
@@ -125,10 +122,10 @@ function formModal() {
     .setCustomId('inact:modal')
     .setTitle('Inaktivitetsanmälan')
     .addLabelComponents(
-      new LabelBuilder().setLabel('Från datum').setDescription('T.ex. 2026-12-24 eller 24/12')
-        .setTextInputComponent(new TextInputBuilder().setCustomId('from').setStyle(TextInputStyle.Short).setPlaceholder('ÅÅÅÅ-MM-DD').setRequired(true).setMaxLength(10)),
+      new LabelBuilder().setLabel('Från datum').setDescription('T.ex. idag, 24 dec, 24/12 eller 2026-12-24')
+        .setTextInputComponent(new TextInputBuilder().setCustomId('from').setStyle(TextInputStyle.Short).setPlaceholder('24 dec').setRequired(true).setMaxLength(14)),
       new LabelBuilder().setLabel('Till och med datum').setDescription('Sista dagen du är borta')
-        .setTextInputComponent(new TextInputBuilder().setCustomId('to').setStyle(TextInputStyle.Short).setPlaceholder('ÅÅÅÅ-MM-DD').setRequired(true).setMaxLength(10)),
+        .setTextInputComponent(new TextInputBuilder().setCustomId('to').setStyle(TextInputStyle.Short).setPlaceholder('3 jan').setRequired(true).setMaxLength(14)),
       new LabelBuilder().setLabel('Anledning')
         .setTextInputComponent(new TextInputBuilder().setCustomId('reason').setStyle(TextInputStyle.Paragraph).setPlaceholder('Varför är du borta?').setRequired(true).setMinLength(3).setMaxLength(500)),
     );
@@ -232,7 +229,7 @@ async function handleSubmit(interaction) {
   const reason = interaction.fields.getTextInputValue('reason').trim().replace(/\n{3,}/g, '\n\n');
   if (reason.length < 3) return interaction.editReply('❌ Skriv en anledning (minst 3 tecken).');
   if (!from || !to) {
-    return interaction.editReply('❌ Jag förstod inte datumen. Skriv till exempel **2026-12-24** eller **24/12**.');
+    return interaction.editReply('❌ Jag förstod inte datumen. Skriv till exempel **24 dec**, **24/12** eller **2026-12-24**.');
   }
   if (to < from) return interaction.editReply('❌ Slutdatumet kan inte vara före startdatumet.');
   if (to < t.todayStr()) return interaction.editReply('❌ Perioden har redan passerat.');
@@ -400,15 +397,6 @@ async function tick(client) {
     const guild = client.guilds.cache.get(guildId);
     if (!guild || guild.available === false) continue; // inte med längre, eller Discord har problem med servern
     const g = db.guild(guildId);
-    // en gång om dagen: glöm avslutade anmälningar som är mer än ett år gamla (så att datafilen inte växer för evigt)
-    if (g.inactPruneDay !== today) {
-      g.inactPruneDay = today;
-      const cut = t.addDays(today, -365);
-      for (const [id, r] of Object.entries(g.inactivity)) {
-        if (!['pending', 'approved'].includes(r.status) && (r.endedEarly ?? r.to) < cut) delete g.inactivity[id];
-      }
-      db.save();
-    }
     let changed = false;
     for (const rec of Object.values(g.inactivity)) {
       if (rec.status === 'approved' && rec.to < today) changed = true;
@@ -470,8 +458,7 @@ async function refreshReview(guild, g, rec) {
   const channelId = rec.channelId ?? g.config.inactivity?.reviewChannel;
   if (!channelId || !rec.messageId) return;
   const ch = await fetchTextChannel(guild, channelId);
-  const msg = await ch?.messages.fetch(rec.messageId).catch(() => null);
-  await msg?.edit({ embeds: [reviewEmbed(guild, rec)], components: rec.status === 'pending' ? [reviewButtons(rec.id)] : [], allowedMentions: { parse: [] } }).catch(() => {});
+  await ch?.messages.edit(rec.messageId, { embeds: [reviewEmbed(guild, rec)], components: rec.status === 'pending' ? [reviewButtons(rec.id)] : [], allowedMentions: { parse: [] } }).catch(() => {});
 }
 
 async function handleSlash(interaction) {

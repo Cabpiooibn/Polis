@@ -64,6 +64,9 @@ function collect(g) {
   const better = (key, id, value, extra) => {
     if (value > 0 && (!best[key] || value > best[key].value)) best[key] = { id, value, ...extra };
   };
+  // tiden från dem som lämnat för länge sedan (städas bort, men summan finns kvar)
+  totalMs += g.archive?.ms || 0;
+  totalPasses += g.archive?.passes || 0;
   const curWk = t.weekKey();
   const since30 = t.addDays(t.todayStr(), -29);
   let active30 = 0;

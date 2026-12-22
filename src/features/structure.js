@@ -4,7 +4,7 @@ const {
 } = require('discord.js');
 const db = require('../db');
 const {
-  embed, COLORS, managerRoles, trackCreated, inOrder,
+  embed, COLORS, managerRoles, inOrder,
 } = require('../util');
 
 const CATEGORY = 'Loggar';
@@ -86,7 +86,6 @@ async function doEnsureLogs(guild) {
           category = await guild.channels.create({
             name: CATEGORY, type: ChannelType.GuildCategory, permissionOverwrites: ow, reason: 'IBRP Polisbot: loggkanaler',
           });
-          trackCreated(guild, 'channels', category.id);
         }
       }
       const created = await guild.channels.create({
@@ -94,7 +93,6 @@ async function doEnsureLogs(guild) {
         permissionOverwrites: ow,
       });
       channelId = created.id;
-      trackCreated(guild, 'channels', created.id);
       result.push(`➕ ${log.plain}: skapad ${created}`);
     }
     g.config[log.key] = { ...(g.config[log.key] || {}), logChannel: channelId };

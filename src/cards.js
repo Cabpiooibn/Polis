@@ -1,17 +1,11 @@
-// Bildkort: tjänstekort, topplista och välkomstbild (ren JavaScript via pureimage)
+// Bildkort: tjänstekort, topplista, rapporter, kalender och välkomstbild (ritas av duk.js)
 const path = require('path');
 const fs = require('fs');
-const { PassThrough, Readable } = require('stream');
+const { Readable } = require('stream');
 const PImage = require('pureimage');
+const { Duk, resize, toPng } = require('./duk');
 
 const ASSETS = path.join(__dirname, '..', 'assets');
-let fontsLoaded = false;
-function loadFonts() {
-  if (fontsLoaded) return;
-  PImage.registerFont(path.join(ASSETS, 'fonts', 'Poppins-Bold.ttf'), 'PoppinsBold').loadSync();
-  PImage.registerFont(path.join(ASSETS, 'fonts', 'Poppins-Medium.ttf'), 'PoppinsMedium').loadSync();
-  fontsLoaded = true;
-}
 
 const C = {
   bg: '#0F1E2B', panel: '#152A3C', panel2: '#1B3550', line: '#22405A', text: '#F2F7FB', muted: '#8FA9BF',
@@ -19,17 +13,6 @@ const C = {
 };
 
 // ---------- hjälp ----------
-function toBuffer(img) {
-  return new Promise((resolve, reject) => {
-    const s = new PassThrough();
-    const chunks = [];
-    s.on('data', (c) => chunks.push(c));
-    s.on('end', () => resolve(Buffer.concat(chunks)));
-    s.on('error', reject);
-    PImage.encodePNGToStream(img, s).catch(reject);
-  });
-}
-
 // Bara tecken som typsnittet kan rita (latin + svenska tecken)
 function clean(s, fallback = 'Okänd') {
   const out = String(s || '').replace(/[^\u0020-\u017F\u2010-\u2027]/g, '').replace(/\s+/g, ' ').trim();
@@ -57,28 +40,8 @@ function fitText(ctx, s, maxW) {
   return t === s ? s : `${t.trimEnd()}…`;
 }
 
-function rrect(ctx, x, y, w, h, r) {
-  const rr = Math.max(0, Math.min(r, w / 2, h / 2));
-  ctx.beginPath();
-  ctx.moveTo(x + rr, y);
-  ctx.lineTo(x + w - rr, y);
-  ctx.quadraticCurveTo(x + w, y, x + w, y + rr);
-  ctx.lineTo(x + w, y + h - rr);
-  ctx.quadraticCurveTo(x + w, y + h, x + w - rr, y + h);
-  ctx.lineTo(x + rr, y + h);
-  ctx.quadraticCurveTo(x, y + h, x, y + h - rr);
-  ctx.lineTo(x, y + rr);
-  ctx.quadraticCurveTo(x, y, x + rr, y);
-  ctx.closePath();
-  ctx.fill();
-}
-
-function circle(ctx, cx, cy, r) {
-  ctx.beginPath();
-  ctx.arc(cx, cy, r, 0, Math.PI * 2);
-  ctx.closePath();
-  ctx.fill();
-}
+const rrect = (ctx, x, y, w, h, r) => ctx.round(x, y, w, h, r);
+const circle = (ctx, cx, cy, r) => ctx.circle(cx, cy, r);
 
 const fmtH = (ms) => {
   const min = Math.max(0, Math.floor(ms / 60000));
@@ -87,24 +50,11 @@ const fmtH = (ms) => {
   return min % 60 ? `${h} h ${min % 60} min` : `${h} h`;
 };
 
-// Rund profilbild (bitmap) med mjuk kant
-function roundAvatar(src, size) {
-  const b = PImage.make(size, size);
-  const c = b.getContext('2d');
-  c.drawImage(src, 0, 0, src.width, src.height, 0, 0, size, size);
-  const r = size / 2;
-  for (let y = 0; y < size; y++) {
-    for (let x = 0; x < size; x++) {
-      const d = Math.hypot(x + 0.5 - r, y + 0.5 - r);
-      if (d > r - 1) {
-        const rgba = b.getPixelRGBA(x, y);
-        const a = rgba & 255;
-        const k = Math.max(0, Math.min(1, r - d));
-        b.setPixelRGBA(x, y, ((rgba & 0xffffff00) | Math.round(a * k)) >>> 0);
-      }
-    }
-  }
-  return b;
+// Kort tid i staplarna: "12 h", "2,5 h", "20 min"
+function shortH(ms) {
+  const hrs = ms / 3600000;
+  if (hrs < 1) return `${Math.max(1, Math.round(ms / 60000))} min`;
+  return hrs >= 10 ? `${Math.round(hrs)} h` : `${hrs.toFixed(1).replace('.', ',').replace(',0', '')} h`;
 }
 
 // Initialer när profilbilden inte kan hämtas
@@ -112,8 +62,7 @@ function drawAvatar(ctx, avatar, name, cx, cy, size, ring) {
   if (ring) { ctx.fillStyle = ring; circle(ctx, cx, cy, size / 2 + 5); }
   ctx.fillStyle = C.panel2; circle(ctx, cx, cy, size / 2);
   if (avatar) {
-    const a = roundAvatar(avatar, Math.round(size));
-    ctx.drawImage(a, Math.round(cx - size / 2), Math.round(cy - size / 2));
+    ctx.put(resize(avatar, size, size, true), cx - size / 2, cy - size / 2);
   } else {
     const ini = clean(name, '?').split(' ').map((p) => p[0]).join('').slice(0, 2).toUpperCase();
     ctx.fillStyle = C.ice;
@@ -134,7 +83,7 @@ async function drawLogo(ctx, override, x, y, w, h) {
   if (!lg) return;
   const sc = Math.min(w / lg.width, h / lg.height);
   const dw = lg.width * sc; const dh = lg.height * sc;
-  ctx.drawImage(lg, 0, 0, lg.width, lg.height, x + (w - dw) / 2, y + (h - dh) / 2, dw, dh);
+  ctx.put(resize(lg, dw, dh), x + (w - dw) / 2, y + (h - dh) / 2);
 }
 
 const avatarCache = new Map();
@@ -181,27 +130,18 @@ function topBar(ctx, w) {
 }
 
 function stripes(ctx, w, h) {
-  const shapes = [[w - 260, h, w - 150, 0, w - 90, 0, w - 200, h, C.panel], [w - 150, h, w - 40, 0, w, 0, w, 60, w - 90, h, '#13283A']];
-  for (const s of shapes) {
-    ctx.fillStyle = s[s.length - 1];
-    ctx.beginPath();
-    ctx.moveTo(s[0], s[1]);
-    for (let i = 2; i < s.length - 1; i += 2) ctx.lineTo(s[i], s[i + 1]);
-    ctx.closePath();
-    ctx.fill();
-  }
+  ctx.fillStyle = C.panel; ctx.polygon(w - 260, h, w - 150, 0, w - 90, 0, w - 200, h);
+  ctx.fillStyle = '#13283A'; ctx.polygon(w - 150, h, w - 40, 0, w, 0, w, 60, w - 90, h);
 }
 
 // ---------- Tjänstekort ----------
 /**
- * d: { name, rank, org, avatar(bitmap|null), onDuty, unit, shiftMs, weekMs, goalMs, lastWeekMs, totalMs,
- *      passes, place, placeOf, streak, warnings, warnLimit, weeks: [{label, ms, current}] }
+ * d: { name, org, avatar(bitmap|null), onDuty, shiftMs, weekMs, goalMs, lastWeekMs, monthMs, totalMs,
+ *      passes, place, placeOf, streak, weeks: [{label, ms, current}] }
  */
 async function dutyCard(d) {
-  loadFonts();
   const W = 1000; const H = 580;
-  const img = PImage.make(W, H);
-  const ctx = img.getContext('2d');
+  const ctx = new Duk(W, H);
   ctx.fillStyle = C.bg; ctx.fillRect(0, 0, W, H);
   stripes(ctx, W, H);
   topBar(ctx, W);
@@ -214,10 +154,10 @@ async function dutyCard(d) {
   ctx.fillText(fitText(ctx, clean(d.name), 560), 222, 98);
   ctx.fillStyle = C.gold; ctx.font = '15pt PoppinsBold';
   const org = clean(d.org, '');
-  ctx.fillText(fitText(ctx, clean(`${(d.rank || 'Polis').toUpperCase()}${org ? `  ·  ${org}` : ''}`, ''), 600), 224, 132);
+  ctx.fillText(fitText(ctx, clean(`POLIS${org ? `  ·  ${org}` : ''}`, ''), 600), 224, 132);
 
   // status
-  const status = d.onDuty ? `I TJÄNST${d.unit ? `  ·  ${clean(d.unit, '').toUpperCase()}` : ''}  ·  ${fmtH(d.shiftMs)}` : 'INTE I TJÄNST';
+  const status = d.onDuty ? `I TJÄNST  ·  ${fmtH(d.shiftMs)}` : 'INTE I TJÄNST';
   ctx.font = '13pt PoppinsBold';
   const sw = textW(ctx, status) + 44;
   ctx.fillStyle = d.onDuty ? '#173A27' : C.panel;
@@ -225,12 +165,6 @@ async function dutyCard(d) {
   ctx.fillStyle = d.onDuty ? C.green : C.muted;
   circle(ctx, 242, 169, 6);
   ctx.fillText(status, 256, 175);
-  if (d.warnings) {
-    const wt = `VARNINGAR ${d.warnings}/${d.warnLimit || 3}`;
-    const ww = textW(ctx, wt) + 28;
-    ctx.fillStyle = '#3A1A1A'; rrect(ctx, 222 + sw + 12, 150, ww, 38, 19);
-    ctx.fillStyle = C.red; ctx.fillText(wt, 222 + sw + 26, 175);
-  }
 
   // veckomål
   const y0 = 232;
@@ -289,7 +223,7 @@ async function dutyCard(d) {
     ctx.fillStyle = C.gold;
     for (let x = left; x < right; x += 14) ctx.fillRect(x, gy - 1, 8, 3);
   }
-  return toBuffer(img);
+  return toPng(ctx);
 }
 
 // ---------- Topplista ----------
@@ -297,12 +231,10 @@ async function dutyCard(d) {
 async function leaderboardCard(rows, {
   title, subtitle, you, logo: logoOverride,
 } = {}) {
-  loadFonts();
   const W = 1000;
   const rowH = 74;
   const H = 150 + Math.max(1, rows.length) * rowH + (you ? 70 : 0) + 30;
-  const img = PImage.make(W, H);
-  const ctx = img.getContext('2d');
+  const ctx = new Duk(W, H);
   ctx.fillStyle = C.bg; ctx.fillRect(0, 0, W, H);
   stripes(ctx, W, H);
   topBar(ctx, W);
@@ -313,7 +245,7 @@ async function leaderboardCard(rows, {
   if (!rows.length) {
     ctx.fillStyle = C.muted; ctx.font = '18pt PoppinsMedium';
     ctx.fillText('Ingen har stämplat in under perioden ännu.', 50, 190);
-    return toBuffer(img);
+    return toPng(ctx);
   }
   const max = Math.max(...rows.map((r) => r.ms), 1);
   const medal = [C.gold, C.silver, C.bronze];
@@ -340,21 +272,19 @@ async function leaderboardCard(rows, {
     ctx.fillStyle = C.ice; ctx.font = '15pt PoppinsBold';
     ctx.fillText(clean(`Du: #${you.place} · ${fmtH(you.ms)}`, ''), 60, y + 36);
   }
-  return toBuffer(img);
+  return toPng(ctx);
 }
 
 // ---------- Välkomstbild ----------
 async function welcomeCard({
   name, avatar, server, count, logo: logoOverride,
 }) {
-  loadFonts();
   const W = 1100; const H = 380;
-  const img = PImage.make(W, H);
-  const ctx = img.getContext('2d');
+  const ctx = new Duk(W, H);
   ctx.fillStyle = C.bg; ctx.fillRect(0, 0, W, H);
   stripes(ctx, W, H);
   ctx.fillStyle = '#132638';
-  ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(170, 0); ctx.lineTo(0, 240); ctx.closePath(); ctx.fill();
+  ctx.polygon(0, 0, 170, 0, 0, 240);
   topBar(ctx, W);
   await drawLogo(ctx, logoOverride, W - 210, 96, 170, 187);
   drawAvatar(ctx, avatar, name, 200, 192, 210, C.ice);
@@ -362,26 +292,24 @@ async function welcomeCard({
   ctx.fillStyle = C.text; ctx.font = '42pt PoppinsBold'; ctx.fillText(fitText(ctx, clean(name), 520), 348, 202);
   ctx.fillStyle = C.gold; ctx.font = '18pt PoppinsBold'; ctx.fillText(fitText(ctx, clean(`till ${server}`, ''), 520), 350, 244);
   ctx.fillStyle = C.muted; ctx.font = '15pt PoppinsMedium'; ctx.fillText(`Medlem #${count}`, 350, 282);
-  return toBuffer(img);
+  return toPng(ctx);
 }
 
 // ---------- Tjänstepanel (live) ----------
 /**
- * d: { title, subtitle, onDuty: [{ name, avatar, ms, since, unit }], teamMs, goalMs, passes,
+ * d: { title, subtitle, onDuty: [{ name, avatar, ms, since }] (högst 12 visas), onDutyCount, teamMs, goalMs, passes,
  *      top: [{ name, avatar, ms, live }] }
  */
 async function dutyPanelCard(d) {
-  loadFonts();
   const W = 1000;
-  const list = d.onDuty || [];
-  const shown = list.slice(0, 12);
+  const shown = (d.onDuty || []).slice(0, 12);
+  const count = Math.max(d.onDutyCount || 0, (d.onDuty || []).length);
   const rows = Math.max(1, Math.ceil(shown.length / 2));
   const tileH = 84; const gap = 14;
   const gridTop = 150;
-  const gridBottom = gridTop + rows * (tileH + gap) + (list.length > shown.length ? 30 : 0);
+  const gridBottom = gridTop + rows * (tileH + gap) + (count > shown.length ? 30 : 0);
   const H = gridBottom + 200;
-  const img = PImage.make(W, H);
-  const ctx = img.getContext('2d');
+  const ctx = new Duk(W, H);
   ctx.fillStyle = C.bg; ctx.fillRect(0, 0, W, H);
   stripes(ctx, W, H);
   topBar(ctx, W);
@@ -390,10 +318,10 @@ async function dutyPanelCard(d) {
   ctx.fillStyle = C.muted; ctx.font = '13pt PoppinsMedium'; ctx.fillText(fitText(ctx, clean(d.subtitle, ''), 800), 46, 100);
 
   // I tjänst nu
-  ctx.fillStyle = list.length ? C.green : C.muted; circle(ctx, 52, 132, 7);
+  ctx.fillStyle = count ? C.green : C.muted; circle(ctx, 52, 132, 7);
   ctx.fillStyle = C.text; ctx.font = '13pt PoppinsBold';
-  ctx.fillText(`I TJÄNST NU  ·  ${list.length}`, 68, 138);
-  if (!list.length) {
+  ctx.fillText(`I TJÄNST NU  ·  ${count}`, 68, 138);
+  if (!count) {
     ctx.fillStyle = C.panel; rrect(ctx, 44, gridTop, W - 88, tileH, 16);
     ctx.fillStyle = C.muted; ctx.font = '15pt PoppinsMedium';
     const tx = 'Ingen är i tjänst just nu – tryck Gå i tjänst när passet börjar.';
@@ -408,22 +336,15 @@ async function dutyPanelCard(d) {
     ctx.fillStyle = C.text; ctx.font = '15pt PoppinsBold';
     ctx.fillText(fitText(ctx, clean(p.name), tw - 210), x + 88, y + 36);
     ctx.font = '12pt PoppinsMedium';
-    let sx = x + 88;
-    if (p.unit) {
-      const u = fitText(ctx, clean(p.unit, '').toUpperCase(), 130);
-      ctx.fillStyle = C.ice; ctx.font = '11pt PoppinsBold'; ctx.fillText(u, sx, y + 62);
-      sx += textW(ctx, u) + 10;
-      ctx.font = '12pt PoppinsMedium';
-    }
     ctx.fillStyle = C.muted;
-    ctx.fillText(`sedan ${p.since}`, sx, y + 62);
+    ctx.fillText(`sedan ${p.since}`, x + 88, y + 62);
     const tt = fmtH(p.ms);
     ctx.fillStyle = C.green; ctx.font = '16pt PoppinsBold';
     ctx.fillText(tt, x + tw - 20 - textW(ctx, tt), y + 50);
   });
-  if (list.length > shown.length) {
+  if (count > shown.length) {
     ctx.fillStyle = C.muted; ctx.font = '13pt PoppinsBold';
-    ctx.fillText(`+ ${list.length - shown.length} till i tjänst`, 48, gridBottom - 8);
+    ctx.fillText(`+ ${count - shown.length} till i tjänst`, 48, gridBottom - 8);
   }
 
   // Veckan
@@ -459,7 +380,7 @@ async function dutyPanelCard(d) {
     ctx.fillStyle = C.text; ctx.font = '13pt PoppinsBold'; ctx.fillText(fitText(ctx, clean(r.name), cw - 112), x + 102, y + 54);
     ctx.fillStyle = i === 0 ? C.gold : C.ice; ctx.font = '13pt PoppinsBold'; ctx.fillText(fmtH(r.ms), x + 102, y + 80);
   });
-  return toBuffer(img);
+  return toPng(ctx);
 }
 
 // ---------- Statistik (hela polisen) ----------
@@ -468,10 +389,8 @@ async function dutyPanelCard(d) {
  *      weekdays: [{ label, ms }] }
  */
 async function statsCard(d) {
-  loadFonts();
   const W = 1000; const H = 820;
-  const img = PImage.make(W, H);
-  const ctx = img.getContext('2d');
+  const ctx = new Duk(W, H);
   ctx.fillStyle = C.bg; ctx.fillRect(0, 0, W, H);
   stripes(ctx, W, H);
   topBar(ctx, W);
@@ -501,7 +420,7 @@ async function statsCard(d) {
     ctx.fillStyle = C.panel; rrect(ctx, x, top, bw, bottom - top, 8);
     if (h > 0) { ctx.fillStyle = wk.current ? C.gold : C.ice; rrect(ctx, x, bottom - h, bw, h, 8); }
     if (wk.ms > 0) {
-      const v = `${Math.round(wk.ms / 3600000)} h`;
+      const v = shortH(wk.ms);
       ctx.font = '11pt PoppinsBold'; ctx.fillStyle = h > 26 ? C.bg : C.text;
       ctx.fillText(v, x + bw / 2 - textW(ctx, v) / 2, h > 26 ? bottom - h + 18 : bottom - h - 6);
     }
@@ -541,7 +460,7 @@ async function statsCard(d) {
     ctx.fillStyle = i === best && x.ms > 0 ? C.gold : C.muted; ctx.font = '10pt PoppinsMedium';
     ctx.fillText(x.label, bx + bw / 2 - textW(ctx, x.label) / 2, dBottom + 22);
   });
-  return toBuffer(img);
+  return toPng(ctx);
 }
 
 // ---------- Inaktivitetskalender ----------
@@ -551,7 +470,6 @@ const SHORT_MONTHS = ['jan', 'feb', 'mar', 'apr', 'maj', 'jun', 'jul', 'aug', 's
 const dayIndex = (from, day) => Math.round((Date.parse(`${day}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86400000);
 
 async function calendarCard(d) {
-  loadFonts();
   const W = 1000;
   const days = d.days || 28;
   const all = d.rows || [];
@@ -560,8 +478,7 @@ async function calendarCard(d) {
   const gridTop = 214;
   const gridBottom = gridTop + Math.max(1, rows.length) * rowH + (all.length > rows.length ? 34 : 0);
   const H = gridBottom + 76;
-  const img = PImage.make(W, H);
-  const ctx = img.getContext('2d');
+  const ctx = new Duk(W, H);
   ctx.fillStyle = C.bg; ctx.fillRect(0, 0, W, H);
   stripes(ctx, W, H);
   topBar(ctx, W);
@@ -648,7 +565,7 @@ async function calendarCard(d) {
     ctx.fillStyle = '#1F4A6E'; rrect(ctx, lx, ly - 12, 18, 14, 4);
     ctx.fillStyle = C.muted; ctx.fillText('Idag', lx + 26, ly);
   }
-  return toBuffer(img);
+  return toPng(ctx);
 }
 
 // ---------- Veckorapport ----------
@@ -657,10 +574,8 @@ async function calendarCard(d) {
  *      top: [{ name, avatar, ms, passes, live }], days: [{ label, ms, today }], done, members }
  */
 async function reportCard(d) {
-  loadFonts();
   const W = 1000; const H = 800;
-  const img = PImage.make(W, H);
-  const ctx = img.getContext('2d');
+  const ctx = new Duk(W, H);
   ctx.fillStyle = C.bg; ctx.fillRect(0, 0, W, H);
   stripes(ctx, W, H);
   topBar(ctx, W);
@@ -753,17 +668,45 @@ async function reportCard(d) {
     ctx.fillStyle = C.panel; rrect(ctx, bx, cTop, bw, cBottom - cTop, 8);
     if (h > 0) { ctx.fillStyle = x.today ? C.gold : C.ice; rrect(ctx, bx, cBottom - h, bw, h, 8); }
     if (x.ms > 0 && slot >= 50) {
-      const hrs = x.ms / 3600000;
-      const v = hrs >= 10 ? `${Math.round(hrs)} h` : `${hrs.toFixed(1).replace('.', ',').replace(',0', '')} h`;
+      const v = shortH(x.ms);
       ctx.font = '11pt PoppinsBold'; ctx.fillStyle = h > 26 ? C.bg : C.text;
       ctx.fillText(v, bx + bw / 2 - textW(ctx, v) / 2, h > 26 ? cBottom - h + 18 : cBottom - h - 6);
     }
     ctx.fillStyle = x.today ? C.gold : C.muted; ctx.font = '11pt PoppinsMedium';
     ctx.fillText(x.label, bx + bw / 2 - textW(ctx, x.label) / 2, cBottom + 22);
   });
-  return toBuffer(img);
+  return toPng(ctx);
 }
 
+// ---------- kö ----------
+// En bild ritas i taget, och mellan bilderna får boten svara på knappar. Annars skulle 40 som trycker samtidigt
+// få vänta på varandras bilder, och Discord ger upp om svaret dröjer mer än 3 sekunder.
+let queue = Promise.resolve();
+const recent = new Map(); // samma bild igen inom 30 s (t.ex. topplistan) ritas inte om
+const bitmapId = new WeakMap();
+let bitmaps = 0;
+const keyOf = (name, args) => `${name}:${JSON.stringify(args, (k, v) => {
+  if (v === undefined) return '–';
+  if (v?.data && v.width) { if (!bitmapId.has(v)) bitmapId.set(v, ++bitmaps); return `bild${bitmapId.get(v)}`; }
+  return typeof v === 'number' && /ms$/i.test(k) ? Math.floor(v / 60000) : v; // korten visar hela minuter
+})}`;
+
+const queued = (name, draw) => (...args) => {
+  const key = keyOf(name, args);
+  const hit = recent.get(key);
+  if (hit && Date.now() - hit.at < 30000) return hit.job;
+  const job = queue.then(() => new Promise((r) => { setImmediate(r); })).then(() => draw(...args));
+  queue = job.catch(() => {});
+  recent.delete(key);
+  recent.set(key, { at: Date.now(), job });
+  job.catch(() => recent.delete(key)); // försök igen nästa gång om det gick fel
+  while (recent.size > 40) recent.delete(recent.keys().next().value);
+  return job;
+};
+const cards = Object.fromEntries(Object.entries({
+  calendarCard, dutyPanelCard, statsCard, reportCard, dutyCard, leaderboardCard, welcomeCard,
+}).map(([name, draw]) => [name, queued(name, draw)]));
+
 module.exports = {
-  memberName, calendarCard, dutyPanelCard, statsCard, reportCard, dutyCard, leaderboardCard, welcomeCard, loadAvatar, avatarUrl, decodePng, fmtH, clean,
+  ...cards, memberName, loadAvatar, avatarUrl, decodePng, fmtH, clean,
 };

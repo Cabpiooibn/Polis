@@ -3,7 +3,7 @@
 const db = require('../db');
 const t = require('../time');
 const {
-  COLORS, embed, sendFirst, fit, quickButtons, fetchAllMembers,
+  COLORS, embed, sendFirst, fit, quickButtons, fetchAllMembers, inParallel,
 } = require('../util');
 
 const CHECK_HOUR = 12;
@@ -105,14 +105,15 @@ async function check(guild) {
   for (const id of Object.keys(g.inactWarned)) if (!overIds.has(id)) delete g.inactWarned[id];
   const fresh = res.over.filter((r) => !r.pending && g.inactWarned[r.id] !== r.since);
   const results = [];
-  for (const r of fresh) {
+  await inParallel(fresh, 3, async (r) => {
     g.inactWarned[r.id] = r.since;
     const ok = await r.member.send([
       `👋 Hej! Du har inte varit i tjänst i **${guild.name}** på **${r.days} dagar**.`,
       'Gå i tjänst så snart du kan – eller anmäl inaktivitet med `/inaktivitet anmäl` om du ska vara borta ett tag.',
     ].join('\n')).then(() => true).catch(() => false);
     results.push({ ...r, dm: ok });
-  }
+  });
+  results.sort((a, b) => b.days - a.days);
   db.save();
   if (results.length) {
     await sendFirst(guild, [g.config.inactivity?.logChannel, g.config.duty?.logChannel], {

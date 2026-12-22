@@ -121,7 +121,7 @@ async function historyPayload(guild, userId, note = '') {
 function addModal(userId) {
   return new ModalBuilder().setCustomId(`pass:modal:${userId}`).setTitle('Lägg till pass').addLabelComponents(
     new LabelBuilder().setLabel('Datum').setDescription('idag, igår, 24/12 eller 2026-12-24')
-      .setTextInputComponent(new TextInputBuilder().setCustomId('date').setStyle(TextInputStyle.Short).setRequired(true).setMaxLength(10).setValue('idag')),
+      .setTextInputComponent(new TextInputBuilder().setCustomId('date').setStyle(TextInputStyle.Short).setRequired(true).setMaxLength(14).setValue('idag')),
     new LabelBuilder().setLabel('Började').setDescription('T.ex. 18:00')
       .setTextInputComponent(new TextInputBuilder().setCustomId('from').setStyle(TextInputStyle.Short).setRequired(true).setMaxLength(5).setPlaceholder('18:00')),
     new LabelBuilder().setLabel('Slutade').setDescription('T.ex. 21:30 – före starttiden = över midnatt')

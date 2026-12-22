@@ -1,5 +1,5 @@
 const {
-  Client, GatewayIntentBits, Events, Partials,
+  Client, GatewayIntentBits, Events, Partials, Options,
 } = require('discord.js');
 const { getToken } = require('./env');
 const db = require('./db');
@@ -10,6 +10,7 @@ const inactivity = require('./features/inactivity');
 const report = require('./features/report');
 const stats = require('./features/stats');
 const watch = require('./features/watch');
+const cleanup = require('./cleanup');
 const updater = require('./updater');
 const router = require('./router');
 const readline = require('readline');
@@ -27,6 +28,15 @@ db.load();
 const client = new Client({
   intents: [GatewayIntentBits.Guilds, GatewayIntentBits.GuildMembers],
   partials: [Partials.GuildMember],
+  // Spara bara det boten använder i minnet (viktigt med flera tusen medlemmar)
+  makeCache: Options.cacheWithLimits({
+    ...Options.DefaultMakeCacheSettings, MessageManager: 5, ReactionManager: 0, PresenceManager: 0, VoiceStateManager: 0, GuildScheduledEventManager: 0, StageInstanceManager: 0, GuildInviteManager: 0,
+  }),
+  // Varje timme: glöm gamla meddelanden (t.ex. alla DM) och personer som inte är kvar på någon server
+  sweepers: {
+    messages: { interval: 3600, lifetime: 1800 },
+    users: { interval: 3600, filter: () => (user) => user.id !== client.user?.id && !client.guilds.cache.some((guild) => guild.members.cache.has(user.id)) },
+  },
 });
 
 client.once(Events.ClientReady, async (c) => {
@@ -52,7 +62,7 @@ client.once(Events.ClientReady, async (c) => {
   await clearGlobalCommands(c);
 
   activity.setOnlineSince(Date.now());
-  console.log(`\n🚓 Inloggad som ${c.user.tag} · v${updater.currentVersion()}`);
+  console.log(`\n🚓 Inloggad som ${c.user.tag} · ${updater.label()}`);
   console.log('Bjud in boten med den här länken:');
   console.log(`https://discord.com/oauth2/authorize?client_id=${c.user.id}&scope=bot%20applications.commands&permissions=269601936\n`);
   for (const guild of c.guilds.cache.values()) {
@@ -110,7 +120,7 @@ async function runTicks() {
   if (ticking) return;
   ticking = true;
   // Var del för sig – ett fel i en del stoppar inte de andra
-  for (const [name, mod] of [['aktivitet', activity], ['inaktivitet', inactivity], ['veckorapport', report], ['månadsrapport', stats], ['inaktiva', watch]]) {
+  for (const [name, mod] of [['aktivitet', activity], ['inaktivitet', inactivity], ['veckorapport', report], ['månadsrapport', stats], ['inaktiva', watch], ['städningen', cleanup]]) {
     // Håller en del fortfarande på (t.ex. många DM) körs den inte en gång till samtidigt – då kunde saker hända två gånger
     if (busy.has(name)) continue;
     busy.add(name);
@@ -133,14 +143,11 @@ async function saveAndClose() {
   try { await client.destroy(); } catch { /* ignorera */ }
 }
 
-async function checkForUpdate() {
+async function checkForUpdate(tell = false) {
   try {
-    const latest = await updater.latestVersion();
-    const cur = updater.currentVersion();
-    if (updater.compare(latest, cur) > 0) {
-      console.log(`\n⬆️  Ny version v${latest} finns (du har v${cur}).`);
-      console.log('   Skriv  uppdatera  här i konsolen, eller /uppdatera i Discord.\n');
-    }
+    if (updater.compare(await updater.latestVersion(), updater.currentVersion()) > 0) {
+      console.log('\n⬆️  Det finns en uppdatering. Skriv  uppdatera  här i konsolen, eller /uppdatera i Discord.\n');
+    } else if (tell) console.log('Du har den senaste.');
   } catch { /* ingen kontakt med GitHub – ingen fara */ }
 }
 
@@ -160,8 +167,8 @@ function consoleCommands() {
     } else if (['stop', 'stopp', 'avsluta', 'exit'].includes(cmd)) {
       shutdown(); // en del hostar skickar "stop" i konsolen när man trycker Stop
     } else if (cmd === 'version') {
-      console.log(`Version v${updater.currentVersion()}`);
-      checkForUpdate();
+      console.log(`Version ${updater.label()}`);
+      checkForUpdate(true);
     } else if (['hjälp', 'help', '?'].includes(cmd)) {
       console.log('Kommandon i konsolen:\n  uppdatera          hämta senaste versionen och starta om\n  uppdatera tvinga   installera om även om du har senaste\n  version            visa versionen\n  stop               spara och stäng av');
     } else {

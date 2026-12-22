@@ -9,7 +9,7 @@ const look = require('../look');
 const t = require('../time');
 const {
   COLORS, EPHEMERAL, embed, send, bar, fit, fetchMember, shrinkEmbeds, fetchTextChannel, removeOldPanels,
-  ensureBotAccess, quickButtons, fetchAllMembers, inOrder,
+  ensureBotAccess, quickButtons, fetchAllMembers, inOrder, inParallel,
 } = require('../util');
 const watch = require('./watch');
 const activity = require('./activity');
@@ -230,14 +230,14 @@ async function sendReminders(guild, g) {
   const today = t.todayStr();
   let sent = 0;
   const behind = [];
-  for (const m of members) {
-    if (inactivity.inactiveDuring(g, m.id, today, today)) continue;
+  await inParallel(members, 3, async (m) => {
+    if (inactivity.inactiveDuring(g, m.id, today, today)) return;
     const ms = activity.weekMs(g, m.id);
-    if (ms >= goal) continue;
+    if (ms >= goal) return;
     behind.push({ id: m.id, ms });
     const ok = await m.send(`👋 Hej! Påminnelse från **${guild.name}**: du har **${t.formatDuration(ms)}** av veckomålet ${r.hours} h.\n${bar(ms / goal)}\nDet är ${t.formatDuration(goal - ms)} kvar – veckan nollställs måndag 00:00.`).then(() => true).catch(() => false);
     if (ok) sent++;
-  }
+  });
   if (r.reminderChannel && behind.length) {
     behind.sort((a, b) => a.ms - b.ms);
     const shown = behind.slice(0, 80); // fler namn får inte plats i ett meddelande
@@ -296,16 +296,12 @@ async function updatePanel(guild) {
     return false;
   }
   let gone = false;
-  const msg = await ch.messages.fetch(panelMessageId).catch((err) => { gone = err.code === 10008; return null; });
   // bara om panelen verkligen är raderad läggs en ny upp – annars skulle ett tillfälligt fel ge dubbla paneler
-  // en raderad panel kan ligga kvar i botens minne – då märks det först när den ska ändras
-  if (msg) {
-    await msg.edit({ ...(await panelPayload(guild)), attachments: [] })
-      .catch((err) => { if (err.code !== 10008) throw err; gone = true; });
-    if (!gone) return true;
-  }
-  if (gone && g.config.req.panelMessageId === panelMessageId) await postPanel(guild, ch).catch(() => {});
-  return gone;
+  await ch.messages.edit(panelMessageId, { ...(await panelPayload(guild)), attachments: [] })
+    .catch((err) => { if (err.code !== 10008) throw err; gone = true; });
+  if (!gone) return true;
+  if (g.config.req.panelMessageId === panelMessageId) await postPanel(guild, ch).catch(() => {});
+  return true;
 }
 
 async function handleButton(interaction) {

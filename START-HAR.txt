@@ -1,32 +1,22 @@
-IBRP POLISBOT v5.11 – START HÄR
-==============================
+IBRP POLISBOT v1 – START HÄR
+============================
 
-UPPDATERA – version 4.4 eller nyare:
+UPPDATERA:
 Skriv  uppdatera  i Console och tryck Enter. Klart!
 (Eller /uppdatera i Discord.) Boten startar om av sig själv.
-
-UPPDATERA – äldre version (bara en gång):
-1. Console › Stop.
-2. Files › Fetch File from URL (eller Upload) och hämta
-   IBRP-Polisbot.zip.
-3. ⋯ vid zip-filen › Unarchive. De gamla filerna skrivs över.
-   Radera zip-filen efteråt.
-   Din .env (token) och mappen data (all statistik) rörs inte.
-4. Console › Start. Det ska stå:
-       🚓 Inloggad som ...
-       ✅ Kommandon registrerade på ...
-5. I Discord: skriv /setup all
-   Boten hittar det som finns, skapar kanaler och roller som
-   saknas, lägger upp panelerna och visar vad som ev. saknas.
+Din .env (token) och mappen data (alla tider) rörs inte.
 
 FÖRSTA GÅNGEN:
 1. Ladda upp IBRP-Polisbot.zip i hostens panel och tryck
-   ⋯ › Unarchive. index.js, package.json, src, assets och
-   node_modules ska ligga direkt i huvudmappen.
+   ⋯ › Unarchive. index.js, package.json, src och assets
+   ska ligga direkt i huvudmappen.
 2. Döp om .env.example till .env och skriv in din token efter =
        TOKEN=din-token-här
    Klistra ALDRIG in token i en chatt.
-3. Console › Start.
+3. Console › Start. Första starten tar någon minut (paketen
+   hämtas). Det ska stå:
+       🚓 Inloggad som ...
+       ✅ Kommandon registrerade på ...
 4. Bjud in boten (byt DITT_ID mot Application ID):
    https://discord.com/oauth2/authorize?client_id=DITT_ID&scope=bot%20applications.commands&permissions=269601936
 5. I Discord: /setup all

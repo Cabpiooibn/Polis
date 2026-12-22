@@ -30,8 +30,7 @@ function embed(guild, color = null) {
 
 function managerRoles(g) {
   const c = g?.config || {};
-  if (Array.isArray(c.managerRoles)) return c.managerRoles;
-  return c.managerRole ? [c.managerRole] : [];
+  return Array.isArray(c.managerRoles) ? c.managerRoles : [];
 }
 
 // Roller som boten delar ut eller som alla poliser har. Ligger de högt upp i rollistan (t.ex. I Tjänst överst så att den
@@ -267,14 +266,14 @@ async function fetchMember(guild, userId) {
   try { return guild.members.cache.get(userId) ?? (await guild.members.fetch(userId)); } catch { return null; }
 }
 
-// Hela medlemslistan – högst var 10:e minut per server (Discord begränsar det, och boten får ändringar löpande ändå).
+// Hela medlemslistan – högst var 6:e timme per server (Discord begränsar det, och boten får ändringar löpande ändå).
 // Returnerar true om listan är komplett.
 const membersFetched = new Map(); // server → { at, job, failed }
 async function fetchAllMembers(guild) {
   const last = membersFetched.get(guild.id);
-  if (last && Date.now() - last.at < (last.failed ? 60000 : 600000)) return last.job; // hämtas den just nu väntar alla på samma hämtning
+  if (last && Date.now() - last.at < (last.failed ? 60000 : 6 * 3600000)) return last.job; // hämtas den just nu väntar alla på samma hämtning
   const entry = { at: Date.now(), failed: false };
-  entry.job = Promise.resolve().then(() => guild.members.fetch({ time: 30000 })).then(() => true, (err) => {
+  entry.job = Promise.resolve().then(() => guild.members.fetch({ time: 60000 })).then(() => true, (err) => {
     console.warn(`[${guild.name}] Kunde inte hämta alla medlemmar (använder de kända): ${err.message}`);
     entry.failed = true;
     return false;
@@ -321,8 +320,7 @@ async function removeOldPanels(guild, section) {
   for (const [ch, msg] of pairs) {
     if (!ch || !msg) continue;
     const channel = await fetchTextChannel(guild, ch);
-    const old = await channel?.messages.fetch(msg).catch(() => null);
-    if (typeof old?.delete === 'function') await old.delete().catch(() => {});
+    await channel?.messages.delete(msg).catch(() => {});
   }
   delete section.prevPanelChannel;
   delete section.prevPanelMessageId;
@@ -363,13 +361,36 @@ function shrinkEmbeds(embeds, max = 5800) {
   return embeds;
 }
 
-// Kom ihåg vilka kanaler och roller boten har skapat
-function trackCreated(guild, kind, id) {
-  if (!id) return;
-  const g = require('./db').guild(guild.id);
-  g.created ??= { channels: [], roles: [] };
-  if (!g.created[kind].includes(id)) g.created[kind].push(id);
-  require('./db').save();
+// Loggen: är ett meddelande redan på väg samlas nästa rader ihop och skickas tillsammans (högst 10 i varje).
+// Discord släpper bara igenom ungefär ett meddelande i sekunden per kanal – annars skulle 200 stämplingar ta flera minuter.
+const logs = new Map(); // kanal → { busy, items }
+function sendLog(guild, channelId, e) {
+  if (!channelId) return Promise.resolve();
+  if (!logs.has(channelId)) logs.set(channelId, { busy: false, items: [] });
+  const q = logs.get(channelId);
+  const sent = new Promise((resolve) => { q.items.push({ e, resolve }); });
+  if (!q.busy) drainLog(guild, channelId, q);
+  return sent;
+}
+
+async function drainLog(guild, channelId, q) {
+  q.busy = true;
+  while (q.items.length) {
+    const part = [q.items.shift()];
+    while (q.items.length && part.length < 10 && embedsLength([...part, q.items[0]].map((x) => x.e)) < 5500) part.push(q.items.shift());
+    await send(guild, channelId, { embeds: part.map((x) => x.e), allowedMentions: { parse: [] } }).catch(() => null);
+    for (const x of part) x.resolve();
+  }
+  q.busy = false;
+  logs.delete(channelId);
+}
+
+// Gör något för många på en gång, men högst n samtidigt (Discord bromsar den som skickar för mycket)
+async function inParallel(list, n, fn) {
+  const items = [...list];
+  await Promise.all(Array.from({ length: Math.min(n, items.length) }, async () => {
+    while (items.length) await fn(items.shift());
+  }));
 }
 
 async function dm(user, payload) {
@@ -379,5 +400,5 @@ async function dm(user, payload) {
 module.exports = {
   quickButtons, channelMissing, ensureBotAccess, sendFirst, inOrder, roleClash,
   COLORS, EPHEMERAL, embed, isManager, managerRoles, brandName, brandColor, fetchTextChannel, send, roleProblem,
-  addRole, removeRole, queueRole, fetchMember, fetchAllMembers, dm, rolesAboveLead, leadSummary, bar, fit, setPanelChannel, removeOldPanels, embedsLength, shrinkEmbeds, trackCreated,
+  addRole, removeRole, queueRole, fetchMember, fetchAllMembers, dm, rolesAboveLead, leadSummary, bar, fit, setPanelChannel, removeOldPanels, embedsLength, shrinkEmbeds, sendLog, inParallel,
 };

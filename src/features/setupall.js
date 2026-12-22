@@ -6,7 +6,7 @@ const {
 } = require('discord.js');
 const db = require('../db');
 const {
-  COLORS, EPHEMERAL, embed, roleProblem, managerRoles, setPanelChannel, shrinkEmbeds, trackCreated, ensureBotAccess, fit, leadSummary, roleClash,
+  COLORS, EPHEMERAL, embed, roleProblem, managerRoles, setPanelChannel, shrinkEmbeds, ensureBotAccess, fit, leadSummary, roleClash,
 } = require('../util');
 const activity = require('./activity');
 const inactivity = require('./inactivity');
@@ -172,7 +172,6 @@ async function setupAll(interaction, options) {
         name: def.name, colors: { primaryColor: def.color }, hoist: Boolean(def.hoist), mentionable: false, permissions: [], reason: 'IBRP Polisbot: /setup all',
       });
       createdRoles.push(role.name);
-      trackCreated(guild, 'roles', role.id);
       return role;
     } catch (err) { fix.push(`Kunde inte skapa rollen ${def.name}: ${err.message}`); return null; }
   };
@@ -212,7 +211,6 @@ async function setupAll(interaction, options) {
     if (role) { lead = [role.id]; leadCreated = true; }
   }
   c.managerRoles = lead;
-  c.managerRole = null;
   db.save();
 
   // ---- 3. loggkanaler ----
@@ -245,7 +243,6 @@ async function setupAll(interaction, options) {
           name: 'Ledningen', type: ChannelType.GuildCategory, permissionOverwrites: merge(staffBase()), reason: 'IBRP Polisbot: /setup all',
         });
         createdChannels.push('Ledningen (kategori)');
-        trackCreated(guild, 'channels', staffCat.id);
       }
       return staffCat;
     }
@@ -259,7 +256,6 @@ async function setupAll(interaction, options) {
         name: POLICE_CATEGORY, type: ChannelType.GuildCategory, permissionOverwrites: merge(policeBase()), reason: 'IBRP Polisbot: /setup all',
       });
       createdChannels.push(`${POLICE_CATEGORY} (kategori)`);
-      trackCreated(guild, 'channels', policeCat.id);
     }
     return policeCat;
   };
@@ -289,7 +285,6 @@ async function setupAll(interaction, options) {
         name: `${def.emoji}︱${def.name}`, type: ChannelType.GuildText, parent: parent.id, permissionOverwrites: merge(ow), reason: 'IBRP Polisbot: /setup all',
       });
       createdChannels.push(`${created}`);
-      trackCreated(guild, 'channels', created.id);
       return { id: created.id, how: 'skapad' };
     } catch (err) {
       fix.push(`Kunde inte skapa #${def.name}: ${err.message}`);

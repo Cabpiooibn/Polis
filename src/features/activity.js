@@ -8,8 +8,8 @@ const cards = require('../cards');
 const db = require('../db');
 const t = require('../time');
 const {
-  COLORS, EPHEMERAL, embed, send, addRole, removeRole, fetchMember, isManager, bar, fit, fetchTextChannel, removeOldPanels,
-  roleProblem, trackCreated, sendFirst, ensureBotAccess, quickButtons, queueRole, inOrder, fetchAllMembers,
+  COLORS, EPHEMERAL, embed, addRole, removeRole, fetchMember, isManager, bar, fit, fetchTextChannel, removeOldPanels,
+  roleProblem, sendFirst, ensureBotAccess, quickButtons, queueRole, inOrder, fetchAllMembers, sendLog, inParallel,
 } = require('../util');
 
 const DEFAULTS = { checkHours: 4, maxHours: 12, remindEvery: 2 };
@@ -25,7 +25,7 @@ const lazyInactivity = () => require('./inactivity');
 // ---------- Data ----------
 
 function effective(d, now = Date.now()) {
-  // pausedMs/pauseStart finns bara kvar i pass från före v5.3 (paus är borttaget)
+  // pausedMs/pauseStart finns bara kvar i pass från gamla versioner (paus är borttaget)
   const pause = d.pauseStart && d.pauseStart < now ? now - d.pauseStart : 0;
   return Math.max(0, now - d.start - (d.pausedMs || 0) - pause);
 }
@@ -190,9 +190,7 @@ function streak(g, id) {
 // ---------- Stämpla ----------
 
 async function log(guild, g, color, text) {
-  const ch = cfg(g).logChannel;
-  if (!ch) return;
-  await send(guild, ch, { embeds: [embed(guild, color).setDescription(text)], allowedMentions: { parse: [] } });
+  await sendLog(guild, cfg(g).logChannel, embed(guild, color).setDescription(text));
 }
 
 // Tjänstrollen: den valda – annars en befintlig "I Tjänst" – annars skapas den
@@ -217,7 +215,6 @@ async function findOrCreateDutyRole(guild, g) {
     role = await guild.roles.create({
       name: 'I Tjänst', colors: { primaryColor: 0x2ecc71 }, hoist: true, mentionable: false, permissions: [], reason: 'IBRP Polisbot: tjänstrollen saknades',
     }).catch((err) => { console.warn(`[${guild.name}] Kunde inte skapa tjänstrollen: ${err.message}`); return null; });
-    if (role) trackCreated(guild, 'roles', role.id);
   }
   if (!role) return null;
   g.config.duty = { ...(g.config.duty || {}), role: role.id };
@@ -400,9 +397,8 @@ async function closeCheck(guild, check, text) {
   if (!check?.messageId || !check.channelId) return;
   try {
     const ch = guild.client.channels.cache.get(check.channelId) ?? (await guild.client.channels.fetch(check.channelId));
-    const msg = await ch.messages.fetch(check.messageId);
-    if (check.dm) await msg.edit({ content: null, embeds: [embed(guild, COLORS.gray).setDescription(text)], components: [] });
-    else await msg.delete(); // frågan låg i en kanal – ta bort den så att kanalen inte fylls
+    if (check.dm) await ch.messages.edit(check.messageId, { content: null, embeds: [embed(guild, COLORS.gray).setDescription(text)], components: [] });
+    else await ch.messages.delete(check.messageId); // frågan låg i en kanal – ta bort den så att kanalen inte fylls
   } catch { /* meddelandet kan vara borttaget */ }
 }
 
@@ -487,11 +483,12 @@ async function panelPayload(guild) {
   const g = db.guild(guild.id);
   try {
     const onDuty = Object.entries(g.duty).sort((a, b) => a[1].start - b[1].start);
-    const people = await Promise.all(onDuty.map(async ([id, d], i) => {
+    // bilden visar högst 12 – hämta inget om de andra
+    const people = await Promise.all(onDuty.slice(0, 12).map(async ([id, d]) => {
       const m = guild.members.cache.get(id) ?? await fetchMember(guild, id);
       return {
         name: cards.memberName(m),
-        avatar: m && i < 12 ? await cards.loadAvatar(cards.avatarUrl(m.user)) : null, // bilden visar högst 12
+        avatar: m ? await cards.loadAvatar(cards.avatarUrl(m.user)) : null,
         ms: Math.min(effective(d), cfg(g).maxHours * H),
         since: t.clock(d.start),
       };
@@ -510,6 +507,7 @@ async function panelPayload(guild) {
       title: 'Tjänstepanel',
       subtitle: `${look.brandName(guild)} · vecka ${t.weekNumber(wk)}${r.hours ? ` · veckomål ${r.hours} h per person` : ''}`,
       onDuty: people,
+      onDutyCount: onDuty.length,
       teamMs: team.ms,
       goalMs: (r.teamHours || 0) * H,
       prevMs: teamTotal(g, t.prevWeekKey()).ms,
@@ -571,8 +569,7 @@ async function doUpdatePanel(guild) {
   // bilden ritas om varje gång, så de gamla filerna byts alltid ut
   const payload = { ...(await panelPayload(guild)), attachments: [] };
   try {
-    const msg = await ch.messages.fetch(panelMessageId);
-    await msg.edit(payload);
+    await ch.messages.edit(panelMessageId, payload);
   } catch (err) {
     if (err.code === 10008) { // panelen raderad – lägg upp en ny (om ingen ny redan lagts upp under tiden)
       if (g.config.duty?.panelMessageId !== panelMessageId) return;
@@ -586,13 +583,16 @@ async function doUpdatePanel(guild) {
 const panelWarned = new Map();
 
 const panelTimers = new Map();
-// Panelen ritas om senast 1 s efter en ändring (flera ändringar samtidigt = en omritning)
+const panelDrawn = new Map();
+// Panelen ritas om 1 s efter en ändring (flera ändringar samtidigt = en omritning), men högst var tredje sekund
 function schedulePanel(guild) {
   if (panelTimers.has(guild.id)) return;
+  const since = Date.now() - (panelDrawn.get(guild.id) || 0);
   panelTimers.set(guild.id, setTimeout(() => {
     panelTimers.delete(guild.id);
+    panelDrawn.set(guild.id, Date.now());
     updatePanel(guild).catch(() => {});
-  }, 1000));
+  }, Math.min(3000, Math.max(1000, 3000 - since))));
 }
 
 // ---------- Statistik ----------
@@ -618,7 +618,6 @@ async function statsPayload(guild, user) {
     const png = await cards.dutyCard({
       logo: await look.cardLogo(guild),
       name: cards.memberName(member ?? u),
-      rank: 'Polis',
       org: look.brandName(guild),
       avatar,
       onDuty: Boolean(d),
@@ -835,10 +834,10 @@ async function tick(client) {
     if (!guild || guild.available === false) continue; // inte med längre, eller Discord har problem med servern
     const g = db.guild(guildId);
     const c = cfg(g);
-    for (const [userId, d] of Object.entries(g.duty)) {
+    await inParallel(Object.entries(g.duty), 5, async ([userId, d]) => {
       // ett fel för en person (t.ex. Discord strular) ska inte stoppa kollen av de andra
       try { await tickDuty(guild, g, c, userId, d, now); await giveMissingRole(guild, g, userId, d, now); } catch (err) { console.warn(`[${guild.name}] Tjänstekollen för ${userId}: ${err.message}`); }
-    }
+    });
     await retryRoles(guild, g).catch((err) => console.warn(`[${guild.name}] Roller: ${err.message}`));
     await remindTick(guild, g).catch((err) => console.warn(`[${guild.name}] Påminnelsen att stämpla ut: ${err.message}`));
     // Bilden ritas om var 5:e minut när någon är i tjänst, annars var 30:e minut
@@ -904,7 +903,7 @@ async function doMoveRole(guild, use, oldId) {
   const other = [c.req?.role, c.welcome?.role, c.duty?.role, c.inactivity?.role, ...(c.managerRoles || [])];
   const takeOld = oldId && guild.roles.cache.has(oldId) && !other.includes(oldId);
   const giveNew = newId && !roleProblem(guild, newId);
-  for (const userId of ids) {
+  await inParallel(ids, 5, async (userId) => {
     const member = await fetchMember(guild, userId);
     if (giveNew) {
       const ok = member && await addRole(member, newId, 'Rollen byttes');
@@ -912,7 +911,7 @@ async function doMoveRole(guild, use, oldId) {
     }
     if (use === 'inactivity') for (const r of recs) if (r.userId === userId) r.roleGiven = Boolean(giveNew);
     if (takeOld && (!member || !(await removeRole(member, oldId, 'Rollen byttes')))) queueRole(g, userId, oldId, false, 'gammal');
-  }
+  });
   db.save();
 }
 

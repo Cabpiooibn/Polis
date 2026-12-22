@@ -14,9 +14,12 @@ const ROOT_FILES = ['index.js', 'package.json', 'package-lock.json', 'README.md'
 
 const allowed = (p) => p.startsWith('src/') || p.startsWith('assets/') || ROOT_FILES.includes(p);
 
-function currentVersion() {
-  try { return JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8')).version; } catch { return '0.0.0'; }
-}
+const ownPackage = () => { try { return JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8')); } catch { return {}; } };
+
+// Två nummer: "version" räknas upp vid varje ändring, så att boten märker att det finns något nytt.
+// "visas" är det som syns (v1) och ändras bara när det är dags för en ny stor version.
+const currentVersion = () => ownPackage().version || '0.0.0';
+const label = () => ownPackage().visas || 'v1';
 
 function compare(a, b) {
   const pa = String(a).split('.').map((n) => parseInt(n, 10) || 0);
@@ -103,8 +106,8 @@ async function fetchRelease() {
   if (!files.has('package.json') || !files.has('src/bot.js') || !files.has('index.js')) {
     throw new Error('Nedladdningen var ofullständig. Försök igen om en stund.');
   }
-  const version = JSON.parse(files.get('package.json').toString('utf8')).version;
-  return { files, version };
+  const pkg = JSON.parse(files.get('package.json').toString('utf8'));
+  return { files, version: pkg.version, label: pkg.visas || 'v1' };
 }
 
 function walk(dir) {
@@ -130,10 +133,10 @@ function apply(files) {
     fs.mkdirSync(path.dirname(dest), { recursive: true });
     fs.copyFileSync(path.join(tmp, p), dest);
   }
-  // 3. ta bort gamla källfiler som inte finns längre
+  // 3. ta bort gammal kod och gamla bilder som inte finns längre (egna bilder ligger i data/ och rörs inte)
   const keep = new Set([...files.keys()].map((p) => path.join(ROOT, p)));
   let removed = 0;
-  for (const f of walk(path.join(ROOT, 'src'))) {
+  for (const f of [...walk(path.join(ROOT, 'src')), ...walk(path.join(ROOT, 'assets'))]) {
     if (!keep.has(f)) { fs.rmSync(f, { force: true }); removed++; }
   }
   fs.rmSync(tmp, { recursive: true, force: true });
@@ -141,17 +144,18 @@ function apply(files) {
 }
 
 let running = false;
-/** Returnerar { updated, from, to, files, removed } */
+/** Returnerar { updated, from, to, oldLabel, label, files, removed } */
 async function update({ force = false } = {}) {
   if (running) throw new Error('En uppdatering pågår redan.');
   running = true;
   try {
     const from = currentVersion();
-    const { files, version } = await fetchRelease();
-    if (!force && compare(version, from) <= 0) return { updated: false, from, to: version };
+    const oldLabel = label();
+    const { files, version, label: newLabel } = await fetchRelease();
+    if (!force && compare(version, from) <= 0) return { updated: false, from, to: version, oldLabel, label: oldLabel };
     const removed = apply(files);
     return {
-      updated: true, from, to: version, files: files.size, removed,
+      updated: true, from, to: version, oldLabel, label: newLabel, files: files.size, removed,
     };
   } finally {
     running = false;
@@ -175,5 +179,5 @@ function restart(beforeExit) {
 }
 
 module.exports = {
-  update, latestVersion, currentVersion, compare, restart, parseTar, clean, allowed, REPO,
+  update, latestVersion, currentVersion, label, compare, restart, parseTar, clean, allowed, REPO,
 };

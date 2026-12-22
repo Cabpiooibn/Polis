@@ -54,38 +54,44 @@ function dailyCopy() {
   } catch (err) { console.warn('[db] Kunde inte spara dagens kopia:', err.message); }
 }
 
-function guild(id) {
-  if (!data.guilds[id]) data.guilds[id] = {};
-  const g = data.guilds[id];
+// Saker från funktioner som inte finns längre (Rakel, ansökningar, varningar, enheter, Veckans polis)
+const GONE = ['applications', 'nextAppId', 'nextWarnId', 'personnel', 'rakel', 'unitWeeks', 'warnings', 'mvp', 'created'];
+const GONE_CONFIG = ['apps', 'rakel', 'staff'];
+
+// Går igenom en servers data en gång när den läses in: fyller i det som saknas och tar bort skräp
+function normalize(g) {
   g.config ??= {};
   g.duty ??= {};         // userId -> pågående pass
   g.stats ??= {};        // userId -> statistik
-  if (g.totals) {        // flytta data från version 1
-    for (const [uid, rec] of Object.entries(g.totals)) {
-      const s = (g.stats[uid] ??= { total: { ms: 0, passes: 0, longest: 0 }, weeks: {}, history: [], lastOut: null });
-      s.total.ms += rec.total || 0;
-      for (const [wk, ms] of Object.entries(rec.weeks || {})) {
-        const w = (s.weeks[wk] ??= { ms: 0, passes: 0, longest: 0 });
-        w.ms += typeof ms === 'number' ? ms : (ms.ms || 0);
-      }
-    }
-    delete g.totals;
-  }
   for (const [uid, d] of Object.entries(g.duty)) {
     // ett trasigt pass (t.ex. efter handredigering av db.json) tas bort i stället för att stoppa allt
     if (!d || typeof d !== 'object' || !Number.isFinite(d.start)) { delete g.duty[uid]; continue; }
-    d.pausedMs ??= 0;
-    d.pauseStart ??= null;
     d.confirmedAt ??= d.start;
     d.check ??= null;
+  }
+  for (const [uid, s] of Object.entries(g.stats)) {
+    if (!s || typeof s !== 'object') { delete g.stats[uid]; continue; }
+    s.total ??= { ms: 0, passes: 0, longest: 0 };
+    s.weeks ??= {};
+    s.history ??= [];
+    s.lastOut ??= null;
   }
   g.inactivity ??= {};   // id -> ansökan
   g.nextInactivityId ??= 1;
   g.lastReportWeek ??= null;
   g.lastReminderWeek ??= null;
-  // Veckans polis är borttaget – glöm det som sparades
-  if ('mvp' in g) delete g.mvp;
-  if (g.config.req?.mvpRole !== undefined) delete g.config.req.mvpRole;
+  if (!Array.isArray(g.config.managerRoles) && g.config.managerRole) g.config.managerRoles = [g.config.managerRole];
+  delete g.config.managerRole;
+  for (const key of GONE) delete g[key];
+  for (const key of GONE_CONFIG) delete g.config[key];
+  if (g.config.req) delete g.config.req.mvpRole;
+  return g;
+}
+
+const ready = new WeakSet();
+function guild(id) {
+  const g = (data.guilds[id] ??= {});
+  if (!ready.has(g)) { normalize(g); ready.add(g); }
   return g;
 }
 
@@ -99,17 +105,23 @@ function flush() {
   fs.mkdirSync(DIR, { recursive: true });
   dailyCopy();
   const tmp = `${FILE}.tmp`;
-  fs.writeFileSync(tmp, JSON.stringify(data, null, 2));
+  fs.writeFileSync(tmp, JSON.stringify(data)); // utan radbrytningar: hälften så stor fil och dubbelt så snabbt
   fs.renameSync(tmp, FILE);
 }
 
-// Sparar senast 400 ms efter första ändringen – skjuts inte upp hur mycket som än händer
+// Sparar senast 400 ms efter första ändringen – skjuts inte upp hur mycket som än händer.
+// Är filen stor (många poliser) sparas det lite glesare, så att boten aldrig lägger mer än några procent av tiden på det.
+let took = 0;
 function save() {
   if (timer) return;
   timer = setTimeout(() => {
     timer = null;
+    const t0 = Date.now();
     try { flush(); } catch (err) { console.error('[db] Kunde inte spara:', err); }
-  }, 400);
+    took = Date.now() - t0;
+  }, Math.min(5000, Math.max(400, took * 25)));
 }
 
-module.exports = { load, guild, allGuildIds, save, flush };
+module.exports = {
+  load, guild, allGuildIds, save, flush, normalize, DIR,
+};

@@ -55,10 +55,10 @@ async function doUpdate(force, say) {
   say('⏳ Hämtar senaste versionen från GitHub...');
   const r = await updater.update({ force });
   if (!r.updated) {
-    say(`✅ Du har redan senaste versionen (v${r.from}).`);
+    say(`✅ Du har redan den senaste (${r.label}).`);
     return false;
   }
-  say(`✅ Uppdaterad v${r.from} → v${r.to} (${r.files} filer${r.removed ? `, ${r.removed} gamla borttagna` : ''}).`);
+  say(`✅ Uppdaterad${r.oldLabel === r.label ? ` (${r.label})` : ` ${r.oldLabel} → ${r.label}`}: ${r.files} filer${r.removed ? `, ${r.removed} gamla borttagna` : ''}.`);
   return true;
 }
 
