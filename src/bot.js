@@ -62,6 +62,7 @@ client.once(Events.ClientReady, async (c) => {
   await clearGlobalCommands(c);
 
   activity.setOnlineSince(Date.now());
+  require('./start').clearMark(); // starten gick bra
   console.log(`\n🚓 Inloggad som ${c.user.tag} · ${updater.label()}`);
   console.log('Bjud in boten med den här länken:');
   console.log(`https://discord.com/oauth2/authorize?client_id=${c.user.id}&scope=bot%20applications.commands&permissions=269601936\n`);

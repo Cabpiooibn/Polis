@@ -39,7 +39,7 @@ function layout(name, text) {
     let x = 0;
     for (const glyph of f.stringToGlyphs(text, f.defaultRenderOptions)) { glyphs.push({ glyph, x }); x += glyph.advanceWidth; }
     l = { glyphs, width: x, em: f.unitsPerEm };
-    if (layouts.size > 3000) layouts.clear();
+    if (layouts.size > 800) layouts.clear();
     layouts.set(key, l);
   }
   return l;
@@ -81,18 +81,30 @@ function mask(name, glyph, size, fx, fy) {
     for (let i = 0; i < a.length; i++) a[i] = img.data[i * 4];
     m = { ox, oy, w, h, a };
   }
-  if (masks.size > 8000) masks.clear();
+  if (masks.size > 4000) masks.clear();
   masks.set(key, m);
   return m;
 }
 
 // ---------- duken ----------
+// En bild behöver flera MB medan den ritas. Samma minne används om och om igen i stället för att tas på nytt varje gång.
+const spare = [];
+function take(bytes) {
+  const i = spare.findIndex((b) => b.length >= bytes);
+  return i >= 0 ? spare.splice(i, 1)[0] : new Uint8Array(Math.ceil(bytes / 1e6) * 1e6);
+}
+function give(buf) {
+  if (spare.length < 2) spare.push(buf);
+}
+
 class Duk {
   constructor(width, height) {
     this.width = Math.floor(width);
     this.height = Math.floor(height);
-    this.data = new Uint8Array(this.width * this.height * 4).fill(255);
-    this.px = new Uint32Array(this.data.buffer);
+    const bytes = this.width * this.height * 4;
+    this.buf = take(bytes);
+    this.data = this.buf.subarray(0, bytes).fill(255);
+    this.px = new Uint32Array(this.buf.buffer, 0, this.width * this.height);
     this.fillStyle = '#000000';
     this.font = '12pt PoppinsMedium';
     this.path = [];
@@ -304,7 +316,8 @@ function chunk(type, data) {
 async function toPng(duk) {
   const { width, height, data } = duk;
   const line = width * 3 + 1;
-  const raw = Buffer.alloc(line * height);
+  const rawBuf = take(line * height);
+  const raw = rawBuf.subarray(0, line * height);
   for (let y = 0; y < height; y++) {
     let o = y * line; let s = y * width * 4;
     raw[o++] = y ? 2 : 0; // 2 = skillnaden mot raden ovanför: stora enfärgade ytor blir nästan inget
@@ -318,8 +331,11 @@ async function toPng(duk) {
   const head = Buffer.alloc(13);
   head.writeUInt32BE(width, 0); head.writeUInt32BE(height, 4);
   head[8] = 8; head[9] = 2; // 8 bitar, RGB
+  const packed = await deflate(raw, { level: 6 });
+  give(duk.buf); // bilden är klar – minnet kan användas till nästa
+  give(rawBuf);
   return Buffer.concat([
-    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), chunk('IHDR', head), chunk('IDAT', await deflate(raw, { level: 6 })), chunk('IEND', Buffer.alloc(0)),
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), chunk('IHDR', head), chunk('IDAT', packed), chunk('IEND', Buffer.alloc(0)),
   ]);
 }
 

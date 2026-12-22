@@ -9,7 +9,7 @@ const look = require('../look');
 const t = require('../time');
 const {
   COLORS, EPHEMERAL, embed, send, bar, fit, fetchMember, shrinkEmbeds, fetchTextChannel, removeOldPanels,
-  ensureBotAccess, quickButtons, fetchAllMembers, inOrder, inParallel,
+  ensureBotAccess, quickButtons, fetchAllMembers, inOrder, inParallel, inactivityByUser,
 } = require('../util');
 const watch = require('./watch');
 const activity = require('./activity');
@@ -37,9 +37,11 @@ async function goalStatus(guild, g, rows, range) {
   const ok = []; const under = []; const excused = []; const gone = [];
   const days = r.inactiveDays || 14;
   const today = t.todayStr();
+  const recsOf = inactivityByUser(g);
   for (const m of members) {
+    const recs = recsOf(m.id);
     const ms = byId.get(m.id) || 0;
-    const isExcused = inactivity.inactiveDuring(g, m.id, range.from, range.to);
+    const isExcused = inactivity.inactiveDuring(g, m.id, range.from, range.to, false, recs);
     if (goal) {
       if (ms >= goal) ok.push({ id: m.id, ms });
       else if (isExcused) excused.push(m.id);
@@ -47,9 +49,9 @@ async function goalStatus(guild, g, rows, range) {
     }
     const lastOut = g.stats[m.id]?.lastOut;
     const onDuty = Boolean(g.duty[m.id]);
-    const nowInactive = inactivity.inactiveDuring(g, m.id, today, today);
+    const nowInactive = inactivity.inactiveDuring(g, m.id, today, today, false, recs);
     // Samma räkning som varningarna: ny medlem eller nyss tillbaka från inaktivitet räknas inte
-    if (!onDuty && !nowInactive && Date.now() - watch.baseline(g, m) > days * t.DAY) gone.push({ id: m.id, lastOut });
+    if (!onDuty && !nowInactive && Date.now() - watch.baseline(g, m, recs) > days * t.DAY) gone.push({ id: m.id, lastOut });
   }
   ok.sort((a, b) => b.ms - a.ms);
   under.sort((a, b) => a.ms - b.ms);

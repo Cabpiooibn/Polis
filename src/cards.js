@@ -88,7 +88,7 @@ async function drawLogo(ctx, override, x, y, w, h) {
 
 const avatarCache = new Map();
 function remember(url, img) {
-  if (avatarCache.size > 300) avatarCache.delete(avatarCache.keys().next().value);
+  if (avatarCache.size > 120) avatarCache.delete(avatarCache.keys().next().value);
   avatarCache.set(url, { img, at: Date.now() });
 }
 async function decodePng(buf) {
@@ -700,7 +700,7 @@ const queued = (name, draw) => (...args) => {
   recent.delete(key);
   recent.set(key, { at: Date.now(), job });
   job.catch(() => recent.delete(key)); // försök igen nästa gång om det gick fel
-  while (recent.size > 40) recent.delete(recent.keys().next().value);
+  while (recent.size > 12) recent.delete(recent.keys().next().value);
   return job;
 };
 const cards = Object.fromEntries(Object.entries({

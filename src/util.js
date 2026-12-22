@@ -412,7 +412,17 @@ async function dm(user, payload) {
   try { await user.send(payload); return true; } catch { return false; }
 }
 
+// Alla inaktiviteter sorterade per person – när många poliser ska kollas på en gång slipper man leta igenom allas för var och en
+function inactivityByUser(g) {
+  const map = new Map();
+  for (const r of Object.values(g.inactivity)) {
+    if (map.has(r.userId)) map.get(r.userId).push(r); else map.set(r.userId, [r]);
+  }
+  return (userId) => map.get(userId) || [];
+}
+
 module.exports = {
+  inactivityByUser,
   quickButtons, channelMissing, ensureBotAccess, sendFirst, inOrder, roleClash, categoryOk, allowedOverwrites,
   COLORS, EPHEMERAL, embed, isManager, managerRoles, brandName, brandColor, fetchTextChannel, send, roleProblem,
   addRole, removeRole, queueRole, fetchMember, fetchAllMembers, dm, rolesAboveLead, leadSummary, bar, fit, setPanelChannel, removeOldPanels, embedsLength, shrinkEmbeds, sendLog, inParallel,

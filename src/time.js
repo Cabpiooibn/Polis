@@ -18,7 +18,7 @@ function parts(date = new Date()) {
     const o = {};
     for (const x of fmt.formatToParts(date)) o[x.type] = x.value;
     p = Object.freeze({ y: +o.year, m: +o.month, d: +o.day, h: +o.hour, min: +o.minute });
-    if (known.size > 5000) known.clear();
+    if (known.size > 1500) known.clear();
     known.set(minute, p);
   }
   return p;

@@ -3,7 +3,7 @@
 const db = require('../db');
 const t = require('../time');
 const {
-  COLORS, embed, sendFirst, fit, quickButtons, fetchAllMembers, inParallel,
+  COLORS, embed, sendFirst, fit, quickButtons, fetchAllMembers, inParallel, inactivityByUser,
 } = require('../util');
 
 const CHECK_HOUR = 12;
@@ -29,12 +29,12 @@ function watchSince(g) {
 const dayAfter = (day) => t.dayStart(t.addDays(day, 1));
 
 // Från vilken tidpunkt räknas personens frånvaro?
-function baseline(g, member) {
+function baseline(g, member, recs = Object.values(g.inactivity)) {
   const s = g.stats[member.id];
   let since = s?.lastOut || watchSince(g);
   since = Math.max(since, member.joinedTimestamp || 0);
   const today = t.todayStr();
-  for (const r of Object.values(g.inactivity)) {
+  for (const r of recs) {
     if (r.userId !== member.id || !['approved', 'ended'].includes(r.status) || r.from > today) continue;
     const end = r.endedEarly ?? r.to;
     if (end < today) since = Math.max(since, dayAfter(end));
@@ -54,12 +54,13 @@ async function scan(guild) {
   const now = Date.now();
   const rows = [];
   let excused = 0; let onDuty = 0;
+  const recsOf = inactivityByUser(g);
   for (const m of role.members.values()) {
     if (m.user.bot) continue;
     if (g.duty[m.id]) { onDuty++; continue; }
-    const recs = Object.values(g.inactivity).filter((r) => r.userId === m.id);
+    const recs = recsOf(m.id);
     if (recs.some((r) => ['approved', 'ended'].includes(r.status) && r.from <= today && (r.endedEarly ?? r.to) >= today)) { excused++; continue; }
-    const since = baseline(g, m);
+    const since = baseline(g, m, recs);
     const days = Math.floor((now - since) / t.DAY);
     rows.push({
       id: m.id, member: m, since, days, lastOut: g.stats[m.id]?.lastOut || null, pending: recs.some((r) => r.status === 'pending' && r.to >= today),

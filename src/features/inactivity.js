@@ -185,9 +185,9 @@ function reviewButtons(id) {
 }
 
 // Är någon godkänd inaktiv under en viss datumperiod? (onlyApproved = bara pågående godkända, inte avslutade)
-function inactiveDuring(g, userId, from, to, onlyApproved = false) {
+function inactiveDuring(g, userId, from, to, onlyApproved = false, recs = Object.values(g.inactivity)) {
   const ok = onlyApproved ? ['approved'] : ['approved', 'ended'];
-  return Object.values(g.inactivity).some((r) => r.userId === userId
+  return recs.some((r) => r.userId === userId
     && ok.includes(r.status) && r.from <= to && (r.endedEarly ?? r.to) >= from);
 }
 
