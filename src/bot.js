@@ -14,7 +14,13 @@ const watch = require('./features/watch');
 const cleanup = require('./cleanup');
 const updater = require('./updater');
 const router = require('./router');
+const start = require('./start');
+const connection = require('./connection');
 const readline = require('readline');
+
+// Bryts kontakten med panelens konsol ska det inte stoppa boten
+process.stdout.on('error', () => {});
+process.stderr.on('error', () => {});
 
 const token = getToken();
 if (!token) {
@@ -25,6 +31,7 @@ if (!token) {
 }
 
 db.load();
+start.clearMark(); // den lätta starten fungerar – boten är igång och har läst in datan
 
 const client = new Client({
   intents: [GatewayIntentBits.Guilds, GatewayIntentBits.GuildMembers],
@@ -60,15 +67,15 @@ client.once(Events.ClientReady, async (c) => {
     console.warn('Kunde inte kontrollera botens inställningar:', err.message);
   }
 
-  await clearGlobalCommands(c);
-
+  // schemat startar alltid, även om något av det som görs vid start skulle gå fel
   activity.setOnlineSince(Date.now());
-  require('./start').clearMark(); // starten gick bra
+  setTimeout(runTicks, 10000);
+  setInterval(runTicks, 60000);
+  await clearGlobalCommands(c);
   console.log(`\n🚓 Inloggad som ${c.user.tag} · ${updater.label()}`);
   console.log('Bjud in boten med den här länken:');
   console.log(`https://discord.com/oauth2/authorize?client_id=${c.user.id}&scope=bot%20applications.commands&permissions=269601936\n`);
   for (const guild of c.guilds.cache.values()) {
-    db.guild(guild.id);
     await registerCommands(guild);
     // alla paneler ritas om vid start – så får de nya knapparna direkt efter en uppdatering
     activity.updatePanel(guild).catch(() => {});
@@ -78,8 +85,6 @@ client.once(Events.ClientReady, async (c) => {
   }
   db.save();
   checkForUpdate();
-  setTimeout(runTicks, 10000);
-  setInterval(runTicks, 60000);
 });
 
 // Vilka har lämnat medan boten var avstängd? Gick det inte att hämta listan: försök igen om 5 min
@@ -97,8 +102,23 @@ client.on(Events.GuildCreate, async (guild) => {
 
 client.on(Events.Error, (err) => console.error('Discord-fel:', err.message));
 client.on(Events.Warn, (msg) => console.warn('Discord:', msg));
-client.on(Events.ShardDisconnect, () => console.warn('Tappade anslutningen till Discord – kopplar upp igen...'));
-client.on(Events.ShardResume, () => console.log('Ansluten till Discord igen.'));
+client.on(Events.ShardError, (err) => console.warn('Anslutningen till Discord:', err.message));
+// Korta avbrott är vanliga och syns inte i konsolen. Tar det mer än 10 s skrivs det ut.
+let dropped = null;
+client.on(Events.ShardReconnecting, () => { dropped ??= setTimeout(() => { dropped = 'visad'; console.warn('Tappade anslutningen till Discord – kopplar upp igen...'); }, 10000); });
+const reconnected = () => {
+  if (dropped === 'visad') console.log('Ansluten till Discord igen.'); else clearTimeout(dropped);
+  dropped = null;
+};
+client.on(Events.Raw, () => { if (dropped) reconnected(); }); // det kommer händelser igen
+// Discord har stängt anslutningen för gott, t.ex. för att token är bytt: börja om från början (är token fel står det då i konsolen).
+// Andra koder kopplar biblioteket upp igen själv.
+const FINAL = [4004, 4010, 4011, 4012, 4013, 4014];
+client.on(Events.ShardDisconnect, (event) => {
+  if (!FINAL.includes(event?.code)) return;
+  console.error(`Discord stängde anslutningen (kod ${event?.code}). Startar om.`);
+  restartSoon();
+});
 
 // Lämnar någon servern mitt i ett pass stämplas hen ut direkt (i stället för att räknas till maxlängden)
 client.on(Events.GuildMemberRemove, (member) => {
@@ -199,7 +219,21 @@ process.on('uncaughtException', (err) => {
   try { db.flush(); } catch { /* ignorera */ }
 });
 
-client.login(token).catch((err) => {
+// Startar om hela boten. Väntar tills den varit igång länge nog, annars låter panelen den vara avstängd.
+let restarting = false;
+function restartSoon() {
+  if (restarting || shuttingDown) return;
+  restarting = true;
+  setTimeout(async () => {
+    setTimeout(() => process.exit(1), 5000).unref();
+    await saveAndClose();
+    process.exit(1);
+  }, updater.hostWait());
+}
+
+connection.guard(client, restartSoon);
+connection.login(client, token, { restart: restartSoon, onFatal });
+function onFatal(err) {
   console.error('\n❌ Kunde inte logga in:', err.message);
   if (/disallowed intents/i.test(err.message)) {
     console.error('Slå på "Server Members Intent" under Bot i Discord Developer Portal.');
@@ -207,4 +241,4 @@ client.login(token).catch((err) => {
     console.error('Token är fel. Skapa en ny under Bot › Reset Token och klistra in den i .env.');
   }
   process.exit(1);
-});
+}

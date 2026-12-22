@@ -99,7 +99,8 @@ Skriv **`uppdatera`** i hostens Console, eller **`/uppdatera`** i Discord. Boten
 Andra kommandon i konsolen: `version` och `hjälp`.
 
 ## Bra att veta
-- All data sparas i `data/db.json`. Boten sparar en kopia om dagen i `data/kopior` (de 7 senaste) och använder den om filen skulle bli trasig.
+- All data sparas i `data/db.json`. Boten sparar en kopia i timmen och en om dagen (de 7 senaste) i `data/kopior` och använder dem om filen skulle bli trasig.
+- Är Discord eller nätet nere väntar boten och loggar in igen av sig själv. En trasig uppdatering installeras inte.
 - Boten är testad för 500 poliser och över 2000 medlemmar i två år i sträck. Varje natt städas gammalt bort: pass äldre än två månader (utöver de 25 senaste), anmälningar äldre än ett halvår och personer som lämnat servern för över 90 dagar sedan. Hela polisens total minskar aldrig av det.
 - Ta inte bort `typescript` ur `package.json`. Boten använder det inte själv, men många hostar startar boten med ts-node och då måste det finnas.
 - Raderas en panel lägger boten upp en ny. Raderas en kanal varnar `/inställningar`.

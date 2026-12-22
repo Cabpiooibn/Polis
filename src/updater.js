@@ -4,6 +4,7 @@
 const fs = require('fs');
 const path = require('path');
 const zlib = require('zlib');
+const { spawn } = require('child_process');
 
 const REPO = 'Cabpiooibn/Polis';
 const BRANCH = 'main';
@@ -118,28 +119,49 @@ function walk(dir) {
   });
 }
 
+const TMP = path.join(ROOT, '.uppdatering');
+const put = (dir, p, data) => {
+  const dest = path.join(dir, p);
+  fs.mkdirSync(path.dirname(dest), { recursive: true });
+  fs.writeFileSync(dest, data);
+};
+const clearTmp = () => { try { fs.rmSync(TMP, { recursive: true, force: true }); } catch { /* ignorera */ } };
+
+// Går den nya versionen att starta? Alla filer läses in i en egen process, utan att logga in.
+// Returnerar felet, eller null om allt är bra (eller om det inte går att prova här).
+function tryNew(files) {
+  const deps = (text) => { try { return JSON.stringify(JSON.parse(text).dependencies); } catch { return null; } };
+  // nya paket installeras först vid omstarten, så då går det inte att prova i förväg
+  if (!files.has('src/check.js') || deps(files.get('package.json')) !== JSON.stringify(ownPackage().dependencies)) return Promise.resolve(null);
+  return new Promise((done) => {
+    let out = '';
+    const env = { ...process.env, NODE_OPTIONS: '', TOKEN: '' };
+    const child = spawn(process.execPath, [path.join(TMP, 'src', 'check.js')], { cwd: TMP, env, stdio: ['ignore', 'ignore', 'pipe'] });
+    const timer = setTimeout(() => { child.kill('SIGKILL'); done(null); }, 60000);
+    child.stderr.on('data', (d) => { out = (out + d).slice(-4000); });
+    child.on('error', () => { clearTimeout(timer); done(null); });
+    child.on('close', (code) => { clearTimeout(timer); done(code === 1 ? (out.match(/^\w*Error: .*$/m)?.[0] ?? 'okänt fel') : null); });
+  });
+}
+
+// Byter filerna. Går något fel på vägen (t.ex. full disk) läggs de gamla tillbaka, så att boten alltid går att starta.
 function apply(files) {
-  // 1. skriv allt till en tillfällig mapp först
-  const tmp = path.join(ROOT, '.uppdatering');
-  fs.rmSync(tmp, { recursive: true, force: true });
-  for (const [p, data] of files) {
-    const dest = path.join(tmp, p);
-    fs.mkdirSync(path.dirname(dest), { recursive: true });
-    fs.writeFileSync(dest, data);
+  const old = new Map();
+  for (const p of files.keys()) { try { old.set(p, fs.readFileSync(path.join(ROOT, p))); } catch { old.set(p, null); } }
+  try {
+    for (const [p, data] of files) put(ROOT, p, data);
+  } catch (err) {
+    for (const [p, data] of old) {
+      try { if (data) put(ROOT, p, data); else fs.rmSync(path.join(ROOT, p), { force: true }); } catch { /* ta så många det går */ }
+    }
+    throw new Error(`filerna kunde inte bytas (${err.message}). Den gamla versionen ligger kvar.`);
   }
-  // 2. flytta in filerna
-  for (const p of files.keys()) {
-    const dest = path.join(ROOT, p);
-    fs.mkdirSync(path.dirname(dest), { recursive: true });
-    fs.copyFileSync(path.join(tmp, p), dest);
-  }
-  // 3. ta bort gammal kod och gamla bilder som inte finns längre (egna bilder ligger i data/ och rörs inte)
+  // ta bort gammal kod och gamla bilder som inte finns längre (egna bilder ligger i data/ och rörs inte)
   const keep = new Set([...files.keys()].map((p) => path.join(ROOT, p)));
   let removed = 0;
   for (const f of [...walk(path.join(ROOT, 'src')), ...walk(path.join(ROOT, 'assets'))]) {
     if (!keep.has(f)) { fs.rmSync(f, { force: true }); removed++; }
   }
-  fs.rmSync(tmp, { recursive: true, force: true });
   return removed;
 }
 
@@ -153,12 +175,18 @@ async function update({ force = false, beforeApply = null } = {}) {
     const oldLabel = label();
     const { files, version, label: newLabel } = await fetchRelease();
     if (!force && compare(version, from) <= 0) return { updated: false, from, to: version, oldLabel, label: oldLabel };
+    clearTmp();
+    for (const [p, data] of files) put(TMP, p, data);
+    const broken = await tryNew(files);
+    if (broken) throw new Error(`den nya versionen går inte att starta (${broken}), så den installeras inte.`);
+    clearTmp();
     await beforeApply?.(); // filerna byts först precis innan omstarten
     const removed = apply(files);
     return {
       updated: true, from, to: version, oldLabel, label: newLabel, files: files.size, removed,
     };
   } finally {
+    clearTmp();
     running = false;
   }
 }
@@ -187,5 +215,5 @@ function restart(beforeExit) {
 }
 
 module.exports = {
-  update, latestVersion, currentVersion, label, compare, restart, hostWait, parseTar, clean, allowed, REPO,
+  update, apply, latestVersion, currentVersion, label, compare, restart, hostWait, parseTar, clean, allowed, REPO,
 };

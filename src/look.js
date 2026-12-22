@@ -3,6 +3,7 @@ const fs = require('fs');
 const path = require('path');
 const { EmbedBuilder, AttachmentBuilder } = require('discord.js');
 const db = require('./db');
+const { decodeFile, MAX_PIXELS } = require('./decode');
 
 const ASSETS = path.join(__dirname, '..', 'assets');
 const CUSTOM_DIR = path.join(__dirname, '..', 'data', 'look');
@@ -104,13 +105,11 @@ async function cardLogo(guild) {
   if (!l.logo) return null;
   const c = customFile(guild, 'logo');
   if (!c || !['png', 'jpg'].includes(c.ext)) return undefined; // GIF/WEBP går inte att rita – standardloggan
-  if ((l.logoPx || 0) > 2500000) return undefined; // jättestor bild (över ca 1600×1600) tar för lång tid att rita – standardloggan
+  if ((l.logoPx || 0) > MAX_PIXELS) return undefined; // jättestor bild (över ca 1600×1600) tar för lång tid att rita – standardloggan
   const key = `${c.path}:${fs.statSync(c.path).mtimeMs}`;
   if (!cardLogoCache.has(key)) {
     try {
-      const PImage = require('pureimage');
-      const stream = fs.createReadStream(c.path);
-      cardLogoCache.set(key, c.ext === 'png' ? await PImage.decodePNGFromStream(stream) : await PImage.decodeJPEGFromStream(stream));
+      cardLogoCache.set(key, await decodeFile(c.path));
     } catch (err) {
       console.warn('Kunde inte läsa den egna loggan:', err.message);
       cardLogoCache.set(key, undefined);

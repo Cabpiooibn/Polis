@@ -4,7 +4,8 @@ const path = require('path');
 
 const DIR = path.join(__dirname, '..', 'data');
 const FILE = path.join(DIR, 'db.json');
-const COPIES = path.join(DIR, 'kopior'); // en kopia per dag, de 7 senaste sparas
+const COPIES = path.join(DIR, 'kopior'); // en kopia per dag (de 7 senaste) och en från den senaste timmen
+const LATEST = 'db-senaste.json';
 
 let data = { guilds: {} };
 let timer = null;
@@ -30,7 +31,7 @@ function load() {
     if (err.code === 'ENOENT') return; // första starten
     console.error(`[db] Kunde inte läsa db.json (${err.message}).`);
     try { fs.copyFileSync(FILE, `${FILE}.trasig-${Date.now()}`); } catch { /* ignorera */ }
-    for (const f of copies()) {
+    for (const f of [LATEST, ...copies()]) {
       try {
         data = read(path.join(COPIES, f));
         console.error(`[db] Tiderna och inställningarna är återställda från kopian ${f}.`);
@@ -54,6 +55,20 @@ function dailyCopy() {
     fs.copyFileSync(FILE, dest);
     for (const old of copies().slice(7)) fs.rmSync(path.join(COPIES, old), { force: true });
   } catch (err) { console.warn('[db] Kunde inte spara dagens kopia:', err.message); }
+}
+
+// En gång i timmen: en kopia som garanterat ligger på disken. Stängs hosten av hårt mitt i en skrivning tappas högst en timme.
+let copyAt = 0;
+function hourlyCopy(text) {
+  if (Date.now() - copyAt < 3600000) return;
+  copyAt = Date.now();
+  try {
+    fs.mkdirSync(COPIES, { recursive: true });
+    const dest = path.join(COPIES, LATEST);
+    const fd = fs.openSync(`${dest}.tmp`, 'w');
+    try { fs.writeFileSync(fd, text); fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
+    fs.renameSync(`${dest}.tmp`, dest);
+  } catch (err) { console.warn('[db] Kunde inte spara timkopian:', err.message); }
 }
 
 // Saker från funktioner som inte finns längre (Rakel, ansökningar, varningar, enheter, Veckans polis)
@@ -107,22 +122,34 @@ function flush() {
   fs.mkdirSync(DIR, { recursive: true });
   dailyCopy();
   const tmp = `${FILE}.tmp`;
-  fs.writeFileSync(tmp, JSON.stringify(data)); // utan radbrytningar: hälften så stor fil och dubbelt så snabbt
+  const text = JSON.stringify(data); // utan radbrytningar: hälften så stor fil och dubbelt så snabbt
+  fs.writeFileSync(tmp, text);
   fs.renameSync(tmp, FILE);
   whole = true;
+  hourlyCopy(text);
 }
 
 // Sparar senast 400 ms efter första ändringen – skjuts inte upp hur mycket som än händer.
 // Är filen stor (många poliser) sparas det lite glesare, så att boten aldrig lägger mer än några procent av tiden på det.
 let took = 0;
-function save() {
+let failed = false;
+function save(wait = Math.min(5000, Math.max(400, took * 25))) {
   if (timer) return;
   timer = setTimeout(() => {
     timer = null;
     const t0 = Date.now();
-    try { flush(); } catch (err) { console.error('[db] Kunde inte spara:', err); }
+    try {
+      flush();
+      if (failed) console.log('[db] Det går att spara igen. Inget är tappat.');
+      failed = false;
+    } catch (err) {
+      // t.ex. full disk: allt finns kvar i minnet, försök igen varje halvminut
+      if (!failed) console.error('[db] Kunde inte spara (försöker igen):', err.message);
+      failed = true;
+      save(30000);
+    }
     took = Date.now() - t0;
-  }, Math.min(5000, Math.max(400, took * 25)));
+  }, wait);
 }
 
 module.exports = {

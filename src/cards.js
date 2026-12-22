@@ -1,8 +1,6 @@
 // Bildkort: tjänstekort, topplista, rapporter, kalender och välkomstbild (ritas av duk.js)
 const path = require('path');
-const fs = require('fs');
-const { Readable } = require('stream');
-const PImage = require('pureimage');
+const { decode, decodeFile } = require('./decode');
 const { Duk, resize, toPng } = require('./duk');
 
 const ASSETS = path.join(__dirname, '..', 'assets');
@@ -73,7 +71,10 @@ function drawAvatar(ctx, avatar, name, cx, cy, size, ring) {
 
 let logoCache = null;
 async function logo() {
-  if (!logoCache) logoCache = await PImage.decodePNGFromStream(fs.createReadStream(path.join(ASSETS, 'logo.png')));
+  if (!logoCache) {
+    // saknas filen eller är den trasig ritas kortet utan logga
+    try { logoCache = await decodeFile(path.join(ASSETS, 'logo.png')); } catch (err) { console.warn('Kunde inte läsa loggan:', err.message); return null; }
+  }
   return logoCache;
 }
 
@@ -90,9 +91,6 @@ const avatarCache = new Map();
 function remember(url, img) {
   if (avatarCache.size > 120) avatarCache.delete(avatarCache.keys().next().value);
   avatarCache.set(url, { img, at: Date.now() });
-}
-async function decodePng(buf) {
-  return PImage.decodePNGFromStream(Readable.from(buf));
 }
 
 // Hämta en profilbild som bitmap (cache 1 h), null om det misslyckas
@@ -111,7 +109,7 @@ async function loadAvatar(url) {
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       buf = Buffer.from(await res.arrayBuffer());
     } finally { clearTimeout(timer); }
-    const img = await decodePng(buf);
+    const img = await decode(buf);
     remember(url, img);
     return img;
   } catch {
@@ -691,11 +689,18 @@ const keyOf = (name, args) => `${name}:${JSON.stringify(args, (k, v) => {
   return typeof v === 'number' && /ms$/i.test(k) ? Math.floor(v / 60000) : v; // korten visar hela minuter
 })}`;
 
+// En bild som aldrig blir klar får inte stoppa alla andra: efter 20 s går kön vidare (och svaret blir text)
+const DRAW_MS = 20000;
+function inTime(job) {
+  let timer;
+  return Promise.race([job, new Promise((_, fail) => { timer = setTimeout(fail, DRAW_MS, new Error('bilden tog för lång tid att rita')); })]).finally(() => clearTimeout(timer));
+}
+
 const queued = (name, draw) => (...args) => {
   const key = keyOf(name, args);
   const hit = recent.get(key);
   if (hit && Date.now() - hit.at < 30000) return hit.job;
-  const job = queue.then(() => new Promise((r) => { setImmediate(r); })).then(() => draw(...args));
+  const job = queue.then(() => new Promise((r) => { setImmediate(r); })).then(() => inTime(draw(...args)));
   queue = job.catch(() => {});
   recent.delete(key);
   recent.set(key, { at: Date.now(), job });
@@ -708,5 +713,5 @@ const cards = Object.fromEntries(Object.entries({
 }).map(([name, draw]) => [name, queued(name, draw)]));
 
 module.exports = {
-  ...cards, memberName, loadAvatar, avatarUrl, decodePng, fmtH, clean,
+  ...cards, memberName, loadAvatar, avatarUrl, fmtH, clean,
 };

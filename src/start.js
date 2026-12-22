@@ -5,7 +5,7 @@ const fs = require('fs');
 const path = require('path');
 
 const DATA = path.join(__dirname, '..', 'data');
-// Finns filen vid start dog boten innan den hann logga in förra gången – då startas den på det vanliga sättet
+// Finns filen vid start kom boten aldrig igång förra gången – då startas den på det vanliga sättet
 const MARK = path.join(DATA, '.latt-start');
 // Lämna tillbaka minnet direkt när en bild är klar i stället för att spara det till senare
 const MEMORY = { MALLOC_ARENA_MAX: '2', MALLOC_MMAP_THRESHOLD_: '65536', MALLOC_TRIM_THRESHOLD_: '131072' };
