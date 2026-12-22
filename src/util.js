@@ -33,19 +33,28 @@ function managerRoles(g) {
   return Array.isArray(c.managerRoles) ? c.managerRoles : [];
 }
 
+// Enskilda personer som är ledning, utöver rollerna
+function managerUsers(g) {
+  const list = g?.config?.managerUsers;
+  return Array.isArray(list) ? list : [];
+}
+
 // Roller som boten delar ut eller som alla poliser har. Ligger de högt upp i rollistan (t.ex. I Tjänst överst så att den
 // syns bra) ska de ändå aldrig göra någon till ledning.
 const everydayRoles = (g) => [g?.config?.duty?.role, g?.config?.inactivity?.role, g?.config?.req?.role, g?.config?.welcome?.role].filter(Boolean);
 
-// Ledning = serverägaren, "Hantera server", en ledningsroll – eller en roll som ligger ovanför ledningen i rollistan
+// Ledning = serverägaren, "Hantera server", en vald person, en ledningsroll – eller en roll som ligger ovanför ledningen i
+// rollistan (det sista går att stänga av under 👑 Välj ledning)
 function isManager(member, g) {
   if (!member) return false;
   if (member.guild?.ownerId && member.id === member.guild.ownerId) return true;
   if (member.permissions?.has(PermissionFlagsBits.ManageGuild)) return true;
+  if (managerUsers(g).includes(member.id)) return true;
   const ids = managerRoles(g).filter((id) => id !== member.guild?.id); // @everyone räknas aldrig som ledning
   const cache = member.roles?.cache;
   if (!cache) return false;
   if (ids.some((r) => cache.has(r))) return true;
+  if (g?.config?.leadAbove === false) return false;
   // "Över ledningen": högsta egna roll (inte bot-/boostroller) ligger ovanför den lägsta ledningsrollen
   const roleCache = member.guild?.roles?.cache;
   if (!roleCache || typeof cache.values !== 'function') return false;
@@ -59,6 +68,7 @@ function isManager(member, g) {
 
 // Roller som ligger ovanför den lägsta ledningsrollen – de räknas också som ledning (visas så att man kan kolla)
 function rolesAboveLead(guild, g) {
+  if (g?.config?.leadAbove === false) return [];
   const ids = managerRoles(g).filter((id) => id !== guild.id);
   const pos = ids.map((id) => guild.roles.cache.get(id)?.position).filter((p) => typeof p === 'number');
   if (!pos.length) return [];
@@ -70,6 +80,7 @@ function rolesAboveLead(guild, g) {
 }
 
 function leadSummary(guild, g, max = 8) {
+  if (g?.config?.leadAbove === false) return 'Roller ovanför ledningen räknas inte.';
   const above = rolesAboveLead(guild, g);
   if (!above.length) return 'Inga andra roller ligger ovanför ledningen.';
   const shown = above.slice(0, max).map((r) => `${r}`).join(' ');
@@ -411,6 +422,6 @@ function inactivityByUser(g) {
 module.exports = {
   inactivityByUser,
   channelMissing, ensureBotAccess, sendFirst, inOrder, roleClash, categoryOk, allowedOverwrites,
-  COLORS, EPHEMERAL, embed, isManager, managerRoles, brandName, brandColor, fetchTextChannel, send, roleProblem,
+  COLORS, EPHEMERAL, embed, isManager, managerRoles, managerUsers, brandName, brandColor, fetchTextChannel, send, roleProblem,
   addRole, removeRole, queueRole, fetchMember, fetchAllMembers, dm, rolesAboveLead, leadSummary, bar, fit, setPanelChannel, removeOldPanels, embedsLength, shrinkEmbeds, sendLog, inParallel,
 };

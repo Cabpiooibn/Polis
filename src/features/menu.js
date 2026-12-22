@@ -1,6 +1,6 @@
 // /inställningar – hela setupen med knappar och listor (perfekt på mobilen)
 const {
-  ChannelSelectMenuBuilder, RoleSelectMenuBuilder,
+  ChannelSelectMenuBuilder, RoleSelectMenuBuilder, UserSelectMenuBuilder,
   ChannelType, ModalBuilder, TextInputBuilder, TextInputStyle, LabelBuilder, PermissionFlagsBits,
 } = require('discord.js');
 const {
@@ -9,12 +9,13 @@ const {
 const db = require('../db');
 const look = require('../look');
 const {
-  EPHEMERAL, embed, roleProblem, managerRoles, setPanelChannel, isManager, ensureBotAccess, leadSummary, roleClash,
+  EPHEMERAL, embed, roleProblem, managerRoles, managerUsers, setPanelChannel, isManager, ensureBotAccess, leadSummary, roleClash, fetchMember,
 } = require('../util');
 const activity = require('./activity');
 const inactivity = require('./inactivity');
 const welcome = require('./welcome');
 const structure = require('./structure');
+const leaders = require('./leaders');
 
 const TEXT = [ChannelType.GuildText, ChannelType.GuildAnnouncement];
 const ch = (id) => (id ? `<#${id}>` : '`–`');
@@ -67,9 +68,9 @@ function roleIssues(guild, c) {
   }
   if (c.req?.role && !guild.roles.cache.has(c.req.role)) out.push('Polisrollen finns inte längre – välj en ny under 🎯 Veckomål.');
   const lead = managerRoles({ config: c });
-  if (c.req?.role && lead.includes(c.req.role)) out.push('Polisrollen är vald som ledning – då kan alla poliser ändra allt. Välj ledningens egen roll under 👑 Ledning.');
+  if (c.req?.role && lead.includes(c.req.role)) out.push('Polisrollen är vald som ledning – då kan alla poliser ändra allt. Välj ledningens egen roll under 👑 Välj ledning.');
   for (const [name, id] of [['Tjänstrollen', c.duty?.role], ['Inaktiv-rollen', c.inactivity?.role]]) {
-    if (id && lead.includes(id)) out.push(`${name} är vald som ledning – då kan alla som får den ändra allt. Välj ledningens egen roll under 👑 Ledning.`);
+    if (id && lead.includes(id)) out.push(`${name} är vald som ledning – då kan alla som får den ändra allt. Välj ledningens egen roll under 👑 Välj ledning.`);
     if (id && id === c.req?.role) out.push(`${name} är samma som polisrollen – då tappar folk polisrollen. Välj en egen roll.`);
   }
   return out;
@@ -79,6 +80,7 @@ function roleIssues(guild, c) {
 function mainView(guild, note = '') {
   const c = db.guild(guild.id).config;
   const has = (id) => Boolean(id && guild.channels.cache.has(id)); // kanalen finns kvar
+  const hasLead = managerRoles(db.guild(guild.id)).length + managerUsers(db.guild(guild.id)).length > 0;
   // blå = inte inställt än, grå = klart
   const part = (id, label, emoji, done) => btn(`menu:${id}`, label, emoji, done ? GRAY : BLUE);
   const e = embed(guild)
@@ -89,7 +91,7 @@ function mainView(guild, note = '') {
       `${ok(has(c.duty?.panelChannel))} **🚓 Aktivitet:** tjänstepanel, logg, tjänstroll och tider`,
       `${ok(c.req?.role)} **🎯 Veckomål:** mål, rapport och påminnelser`,
       `${ok(has(c.inactivity?.reviewChannel))} **💤 Inaktivitet:** panel, ansökningar, logg och roll`,
-      `${ok(managerRoles(db.guild(guild.id)).length)} **👑 Ledningsroller:** vilka som är ledning`,
+      `${ok(hasLead)} **👑 Välj ledning:** vilka roller och personer som är ledning`,
       `✅ **🎨 Utseende:** namn, färg, banner och logga`,
       `${ok(has(c.welcome?.channel) && !c.welcome?.disabled)} **👋 Välkomst:** meddelande, bildkort och startroll`,
       '',
@@ -102,7 +104,7 @@ function mainView(guild, note = '') {
     embeds: [e],
     components: [
       row(part('duty', 'Aktivitet', '🚓', has(c.duty?.panelChannel)), part('req', 'Veckomål', '🎯', c.req?.role), part('inact', 'Inaktivitet', '💤', has(c.inactivity?.reviewChannel))),
-      row(part('lead', 'Ledningsroller', '👑', managerRoles(db.guild(guild.id)).length), part('look', 'Utseende', '🎨', true), part('welcome', 'Välkomst', '👋', has(c.welcome?.channel) && !c.welcome?.disabled)),
+      row(part('lead', 'Välj ledning', '👑', hasLead), part('look', 'Utseende', '🎨', true), part('welcome', 'Välkomst', '👋', has(c.welcome?.channel) && !c.welcome?.disabled)),
       row(btn('menu:build', 'Fixa allt', '⚡', GREEN), button('leadBack', { label: 'Ledning' }), btn('menu:close', 'Stäng', '✖️')),
     ],
     files: [],
@@ -197,18 +199,35 @@ function inactView(guild, note = '') {
   };
 }
 
+const MAX_LEAD_ROLES = 5;
+const MAX_LEAD_USERS = 15;
 function leadView(guild, note = '') {
-  const roles = managerRoles(db.guild(guild.id));
+  const g = db.guild(guild.id);
+  const roles = managerRoles(g);
+  const users = managerUsers(g).filter((id) => guild.members.cache.has(id));
+  const above = g.config.leadAbove !== false;
   const e = embed(guild)
-    .setTitle('👑 Ledning')
+    .setTitle('👑 Välj ledning')
     .setDescription([
-      `**Ledningsroller:** ${roles.length ? roles.map(ro).join(' ') : '`–` (bara de med *Hantera server*)'}`,
-      ...(roles.length ? [leadSummary(guild, db.guild(guild.id))] : []),
+      `**Roller:** ${roles.length ? roles.map(ro).join(' ') : '`–`'}`,
+      `**Personer:** ${users.length ? users.map((id) => `<@${id}>`).join(' ') : '`–`'}`,
+      ...(roles.length ? [leadSummary(guild, g)] : []),
       '',
-      'Ledningen kan godkänna inaktivitet, justera tid, stämpla ut andra och se rapporter. Du kan välja upp till 5 roller.',
+      'Välj i listorna nedan. Den som inte är markerad är inte ledning. Serverägaren och de med *Hantera server* är alltid ledning.',
+      'Ledningen kan använda `/ledning` och `/inställningar`, och ser loggarna och granskningskanalen.',
       note ? `\n${note}` : '',
     ].join('\n'));
-  return { embeds: [e], components: [roleSelect(guild, 'menu:set:managerRoles', '👑 Välj ledningsroller', roles, 5), row(back())] };
+  const people = new UserSelectMenuBuilder().setCustomId('menu:set:managerUsers').setPlaceholder('👤 Välj personer som är ledning').setMinValues(0).setMaxValues(MAX_LEAD_USERS);
+  if (users.length) people.setDefaultUsers(...users.slice(0, MAX_LEAD_USERS));
+  return {
+    embeds: [e],
+    components: [
+      roleSelect(guild, 'menu:set:managerRoles', '👑 Välj roller som är ledning', roles, MAX_LEAD_ROLES),
+      row(people),
+      row(toggle('menu:act:leadAbove', 'Roller ovanför räknas', above, '⬆️'), button('leadBack', { label: 'Ledning' }), btn('menu:main', 'Inställningar', '⚙️')),
+    ],
+    allowedMentions: { parse: [] },
+  };
 }
 
 function lookView(guild, note = '') {
@@ -259,7 +278,7 @@ const VIEWS = {
   main: mainView, duty: dutyView, req: reqView, inact: inactView, lead: leadView, look: lookView, welcome: welcomeView,
 };
 const SECTION_OF = {
-  duty: 'duty', inactivity: 'inact', req: 'req', welcome: 'welcome', managerRoles: 'lead',
+  duty: 'duty', inactivity: 'inact', req: 'req', welcome: 'welcome',
 };
 
 // ----- modaler -----
@@ -310,42 +329,48 @@ async function handleComponent(interaction) {
       getChannel: none, getRole: none, getNumber: none, getBoolean: none, getString: none, getInteger: none,
     });
   }
+  if (parts[1] === 'lead' && managerUsers(g).some((id) => !guild.members.cache.has(id))) {
+    // hämta de valda personerna, annars syns de inte i listan
+    await interaction.deferUpdate();
+    await Promise.all(managerUsers(g).map((id) => fetchMember(guild, id)));
+    return interaction.editReply(withAttachments(leadView(guild)));
+  }
   if (VIEWS[parts[1]]) return interaction.update(withAttachments(VIEWS[parts[1]](guild)));
 
   // menu:set:<sökväg>
   if (parts[1] === 'set') {
     const key = parts[2];
     const values = interaction.values ?? [];
-    const notes = [];
-    if (key === 'managerRoles') {
-      // @everyone kan inte vara ledning – då skulle alla kunna ändra allt
-      const clashes = values.map((id) => roleClash(guild, g, 'lead', id)).filter(Boolean);
-      notes.push(...clashes.map((x) => `⚠️ Hoppades över: ${x}`));
-      g.config.managerRoles = values.filter((id) => !roleClash(guild, g, 'lead', id));
-    } else {
-      const [section, field] = key.split('.');
-      const clash = field === 'role' && values[0] ? roleClash(guild, g, section, values[0]) : null;
-      if (clash) return interaction.update(withAttachments(VIEWS[SECTION_OF[section]](guild, `❌ Inte sparat: ${clash}`)));
-      const oldRole = g.config[section]?.role ?? null;
-      g.config[section] = { ...(g.config[section] || {}) };
-      if (field === 'panelChannel') setPanelChannel(g.config[section], values[0] ?? null);
-      else g.config[section][field] = values[0] ?? null;
-      if (values[0] && interaction.isChannelSelectMenu() && channelProblem(guild, values[0])) {
-        // Försök ge boten behörighet i kanalen direkt
-        await interaction.deferUpdate();
-        await ensureBotAccess(guild, guild.channels.cache.get(values[0]), { force: true });
-        const p = channelProblem(guild, values[0]);
-        notes.push(p ? `⚠️ ${p}` : '🔧 Boten saknade behörighet i kanalen – det är fixat nu.');
-      }
-      // polisrollen delar boten aldrig ut, så där spelar det ingen roll var den ligger i rollistan
-      if (values[0] && field === 'role' && section !== 'req') { const p = roleProblem(guild, values[0]); if (p) notes.push(`⚠️ ${p}`); }
-      // de som är i tjänst eller inaktiva just nu får den nya rollen (i bakgrunden, det kan vara många)
-      if (field === 'role' && ['duty', 'inactivity'].includes(section)) activity.moveRole(guild, section, oldRole).catch((err) => console.warn('Rollbytet:', err.message));
-      if (section === 'welcome') g.config.welcome.disabled = g.config.welcome.disabled ?? false;
+    if (key === 'managerRoles' || key === 'managerUsers') {
+      await interaction.deferUpdate(); // kanalernas behörigheter kan ta en stund
+      const rows = await leaders.change(interaction, key === 'managerRoles' ? { roles: values } : { users: values });
+      return interaction.editReply(withAttachments(leadView(guild, rows.join('\n'))));
     }
+    const notes = [];
+    const [section, field] = key.split('.');
+    const clash = field === 'role' && values[0] ? roleClash(guild, g, section, values[0]) : null;
+    if (clash) return interaction.update(withAttachments(VIEWS[SECTION_OF[section]](guild, `❌ Inte sparat: ${clash}`)));
+    const oldRole = g.config[section]?.role ?? null;
+    g.config[section] = { ...(g.config[section] || {}) };
+    if (field === 'panelChannel') setPanelChannel(g.config[section], values[0] ?? null);
+    else g.config[section][field] = values[0] ?? null;
+    if (values[0] && interaction.isChannelSelectMenu() && channelProblem(guild, values[0])) {
+      // Försök ge boten behörighet i kanalen direkt
+      await interaction.deferUpdate();
+      await ensureBotAccess(guild, guild.channels.cache.get(values[0]), { force: true });
+      const p = channelProblem(guild, values[0]);
+      notes.push(p ? `⚠️ ${p}` : '🔧 Boten saknade behörighet i kanalen – det är fixat nu.');
+    }
+    // polisrollen delar boten aldrig ut, så där spelar det ingen roll var den ligger i rollistan
+    if (values[0] && field === 'role' && section !== 'req') { const p = roleProblem(guild, values[0]); if (p) notes.push(`⚠️ ${p}`); }
+    // de som är i tjänst eller inaktiva just nu får den nya rollen (i bakgrunden, det kan vara många)
+    if (field === 'role' && ['duty', 'inactivity'].includes(section)) activity.moveRole(guild, section, oldRole).catch((err) => console.warn('Rollbytet:', err.message));
+    if (section === 'welcome') g.config.welcome.disabled = g.config.welcome.disabled ?? false;
     db.save();
     activity.schedulePanel(guild);
-    const view = SECTION_OF[key.split('.')[0]] ?? 'main';
+    // valda personer ska se ledningens kanaler även när kanalen byts
+    if (['logChannel', 'reviewChannel'].includes(field)) leaders.syncAccess(guild).catch((err) => console.warn('Ledningens kanaler:', err.message));
+    const view = SECTION_OF[section] ?? 'main';
     const out = withAttachments(VIEWS[view](guild, notes.join('\n') || '✅ Sparat.'));
     return interaction.deferred ? interaction.editReply(out) : interaction.update(out);
   }
@@ -380,6 +405,11 @@ async function handleComponent(interaction) {
     await interaction.deferUpdate();
     const r = await activity.sendOutReminder(guild, g);
     return interaction.editReply(dutyView(guild, r.ok ? `✅ Påminnelsen skickades i <#${r.channelId}>.${r.warn ? `\n⚠️ ${r.warn}` : ''}` : `❌ ${r.error}`));
+  }
+  if (act === 'leadAbove') {
+    await interaction.deferUpdate();
+    const rows = await leaders.change(interaction, { above: g.config.leadAbove === false });
+    return interaction.editReply(withAttachments(leadView(guild, rows.join('\n'))));
   }
   if (act === 'reqHours') {
     const r = g.config.req || {};

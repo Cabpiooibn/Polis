@@ -1,5 +1,5 @@
-// 👑 Ledning: allt ledningen gör i vardagen, med knappar. Allt visas i samma privata meddelande.
-//   Första sidan → I tjänst · Anmälningar · Inaktiva · Veckorapport · Inställningar
+// /ledning: allt ledningen gör i vardagen, med knappar. Allt visas i samma privata meddelande.
+//   Första sidan → I tjänst · Anmälningar · Inaktiva · Veckorapport · Välj ledning · Inställningar
 //   Välj en polis → tjänstekortet med Stämpla ut, Lägg till pass, Justera tid, Visa passen
 const {
   UserSelectMenuBuilder, StringSelectMenuBuilder, ModalBuilder, LabelBuilder, TextInputBuilder, TextInputStyle,
@@ -74,7 +74,7 @@ async function homePayload(guild, note = '') {
     components: [
       buttons.row(new UserSelectMenuBuilder().setCustomId('led:val').setPlaceholder('👮 Välj en polis…')),
       buttons.row(count('onDuty', onDuty), count('requests', pending), count('inactive', over)),
-      buttons.row(buttons.button('report'), buttons.button('settings')),
+      buttons.row(buttons.button('report'), buttons.button('leaders'), buttons.button('settings')),
     ],
   });
 }

@@ -7,7 +7,7 @@ const {
 const buttons = require('../buttons');
 const db = require('../db');
 const {
-  COLORS, EPHEMERAL, embed, roleProblem, managerRoles, setPanelChannel, shrinkEmbeds, ensureBotAccess, fit, leadSummary, roleClash, categoryOk, allowedOverwrites,
+  COLORS, EPHEMERAL, embed, roleProblem, managerRoles, managerUsers, setPanelChannel, shrinkEmbeds, ensureBotAccess, fit, leadSummary, roleClash, categoryOk, allowedOverwrites,
 } = require('../util');
 const activity = require('./activity');
 const inactivity = require('./inactivity');
@@ -204,10 +204,10 @@ async function setupAll(interaction, options) {
   let lead;
   let leadFound = false;
   if (leadOpt) lead = [...new Set([leadOpt.id, ...curLead])].slice(0, 5);
-  else if (curLead.length) lead = curLead;
+  else if (curLead.length || managerUsers(g).length) lead = curLead; // bara personer valda: leta inte efter roller
   else { lead = findRoles(guild, ROLES.lead.find).filter((r) => r.id !== polis.id).slice(0, 5).map((r) => r.id); leadFound = lead.length > 0; }
   let leadCreated = false;
-  if (!lead.length) {
+  if (!lead.length && !managerUsers(g).length) {
     // Ingen ledningsroll alls (t.ex. efter att servern tömts) – skapa en så att ledningens kanaler syns för någon
     const role = await makeRole({ name: 'Ledning', color: 0x3b86e0, hoist: true });
     if (role) { lead = [role.id]; leadCreated = true; }
@@ -356,7 +356,7 @@ async function setupAll(interaction, options) {
   if (roleProbs.length) fix.push('Dra **botens roll högst upp** i rollistan (Serverinställningar › Roller) så kan den ge alla roller.');
   if (!polis.id) fix.push('Ingen polisroll hittades. Välj den med `/setup all polisroll:`.');
   if (polis.how === 'skapad') fix.push(`Rollen <@&${polis.id}> skapades – ge den till alla poliser så att de ser polisens kanaler.`);
-  if (!lead.length) fix.push('Ingen ledningsroll hittades, så bara de med **Hantera server** räknas som ledning. Välj med `/setup all ledningsroll:`.');
+  if (!lead.length && !managerUsers(g).length) fix.push('Ingen ledningsroll hittades, så bara de med **Hantera server** räknas som ledning. Välj med `/setup all ledningsroll:`.');
   if (leadCreated) fix.push(`Rollen <@&${lead[0]}> skapades – ge den till ledningen.`);
 
   // ---- 7. paneler ----
@@ -371,6 +371,10 @@ async function setupAll(interaction, options) {
   await post('req', reportCh, require('./report'), 'Veckorapport-panelen');
   if (review.id) await post('inactivity', inactCh, inactivity, 'Inaktivitetspanelen');
 
+  // de personer som valts som ledning ska se ledningens kanaler (rollerna fick det när kanalerna skapades)
+  const closed = await require('./leaders').syncAccess(guild).catch(() => []);
+  if (closed.length) fix.push(`De personer du valt som ledning ser kanske inte ${closed.map((id) => `<#${id}>`).join(' ')} – ge dem **Visa kanal** där.`);
+
   // ---- 8. sammanfattning ----
   const cfgNow = db.guild(guild.id).config;
   const mark = (p) => ({ hittad: ' 🔎', skapad: ' 🆕' }[p.how] ?? '');
@@ -384,7 +388,7 @@ async function setupAll(interaction, options) {
       { name: '🚓 Aktivitet', value: `Panel: ${ch(dutyCh)}${panels.duty ? ` (${panels.duty})` : ''}\nLogg: ${logOf('duty')} · Tjänstroll: ${ro(dutyRole)}\n⏰ Påminnelse att stämpla ut: ${cfgNow.duty?.remindEvery === 0 ? 'av' : `${cfgNow.duty?.remindEvery === 1 ? 'varje timme' : `var ${cfgNow.duty?.remindEvery || 2}:e timme`} när någon är i tjänst`}` },
       { name: '💤 Inaktivitet', value: `Panel: ${ch(inactCh)}${panels.inactivity ? ` (${panels.inactivity})` : ''}\nAnsökningar: ${ch(review)} · Logg: ${logOf('inactivity')} · Roll: ${ro(inactRole)}\nVarnar inaktiva: ${cfgNow.inactivity?.warn === false ? 'av' : `på – efter ${cfgNow.req?.inactiveDays || 14} dagar utan tjänst`}` },
       { name: '🎯 Veckomål', value: `Polisroll: ${ro(polis)} · Mål: ${cfgNow.req.hours ? `${cfgNow.req.hours} h/vecka` : 'inget (ändra med `veckomål:`)'}\nRapport: ${ch(reportCh)}${panels.req ? ` (panel ${panels.req})` : ''} + månadsrapport den 1:a · Påminnelser: ${ch(reminderCh)}` },
-      { name: '👑 Ledning', value: lead.length ? `${lead.map((id) => `<@&${id}>`).join(' ')}${leadFound ? ' 🔎' : ''}${leadCreated ? ' 🆕' : ''}\n${leadSummary(guild, db.guild(guild.id))}`.slice(0, 1024) : '`–`' },
+      { name: '👑 Ledning', value: lead.length || managerUsers(g).length ? `${[...lead.map((id) => `<@&${id}>`), ...managerUsers(g).map((id) => `<@${id}>`)].join(' ')}${leadFound ? ' 🔎' : ''}${leadCreated ? ' 🆕' : ''}\n${leadSummary(guild, db.guild(guild.id))}`.slice(0, 1024) : '`–`' },
       { name: '👋 Välkomst', value: welcomeCh.id ? `${ch(welcomeCh)}${cfgNow.welcome?.disabled ? ' (avstängd – slå på under 👋 Välkomst i `/inställningar`)' : ''}` : '`–` (valfritt: `välkomstkanal:`)' },
     );
   const made = [...createdRoles.map((n) => `@${n}`), ...createdChannels];

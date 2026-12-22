@@ -11,9 +11,8 @@ Discord-bot för polisen: tjänstetid, veckomål, rapporter och inaktivitet. All
 | 👤 **Min sida** | Din tid, dina pass, din inaktivitet och topplistan. Flikarna byts i samma meddelande. |
 | 🏆 **Topplista** | Denna vecka, förra veckan, totalt och statistik |
 | 💤 **Inaktivitet** | Anmäl att du är borta, ta tillbaka en anmälan, kalendern |
-| 👑 **Ledning** | Allt ledningen behöver (bara för ledningen) |
 
-Färgerna betyder samma sak överallt: **grön** = börja eller godkänn, **röd** = sluta eller ta bort, **blå** = fliken du är på. Under Ledning och i inställningarna är **blå** det som behöver ses över. Ett dubbeltryck räknas som ett tryck.
+Färgerna betyder samma sak överallt: **grön** = börja eller godkänn, **röd** = sluta eller ta bort, **blå** = fliken du är på. I `/ledning` och `/inställningar` är **blå** det som behöver ses över. Ett dubbeltryck räknas som ett tryck.
 
 ### Tjänst
 - **Tjänstepanelen** är en bild som uppdateras av sig själv och visar vem som är i tjänst, veckans tid mot lagmålet och veckans topp 3.
@@ -32,15 +31,16 @@ Färgerna betyder samma sak överallt: **grön** = börja eller godkänn, **röd
 
 ### Inaktivitet
 - I inaktivitetspanelen finns **📝 Anmäl inaktivitet**, **👋 Jag är tillbaka**, **🗒️ Mina anmälningar** och **📅 Kalender** (vem som är borta de kommande veckorna).
-- Ledningen godkänner eller nekar i granskningskanalen eller under 👑 Ledning › 📥 Anmälningar, och ser personens tid de senaste 4 veckorna. Svaret skickas i DM.
+- Ledningen godkänner eller nekar i granskningskanalen eller i `/ledning` › 📥 Anmälningar, och ser personens tid de senaste 4 veckorna. Svaret skickas i DM.
 - Rollen **Inaktiv** ges när perioden börjar och tas bort när den slutar. Den som är inaktiv räknas inte som att ha missat veckomålet.
 - Går man i tjänst avslutas inaktiviteten automatiskt.
 - Den som inte varit i tjänst på 14 dagar utan anmälan får en påminnelse i DM, och ledningen får en lista. Boten räknar bara från den dag den lades till, så ingen flaggas direkt.
 
 ### För ledningen
-Tryck **👑 Ledning** i tjänstepanelen eller skriv **`/ledning`**:
+Skriv **`/ledning`**:
 - **Välj en polis** i listan: stämpla ut, lägg till pass, justera tid, se och ta bort pass, avsluta inaktivitet.
 - **🚓 I tjänst**, **📥 Anmälningar**, **🚨 Inaktiva**, **📊 Veckorapport** (visa eller skicka) och **⚙️ Inställningar**. Är knappen blå finns det något att titta på.
+- **👑 Välj ledning**: välj vilka roller (högst 5) och enskilda personer (högst 15) som är ledning. De får också se loggarna och granskningskanalen. Med **Roller ovanför räknas** väljer du om roller ovanför ledningsrollen i rollistan också är ledning.
 
 Samma saker går med kommandon:
 - `/aktivitet lägg-till-pass` lägger in ett pass för någon som glömt stämpla in, t.ex. **igår 18:00–21:30**. Slutar passet efter midnatt skriver du bara sluttiden. Högst 60 dagar bakåt, går att ångra och märks med ✏️.
@@ -56,7 +56,7 @@ Samma saker går med kommandon:
 
 **En sak i taget:** `/setup tjänstekanal`, `inaktivitetskanal`, `granskningskanal`, `rapportkanal`, `aktivitetslogg`, `inaktivitetslogg`, `påminnelsekanal`, `välkomstkanal`, `polisroll`, `ledningsroll`, `tjänstroll`, `inaktivroll` och `veckomål`. Panelerna läggs upp direkt i kanalen du väljer.
 
-Ledningen är ledningsrollerna, alla roller ovanför dem i rollistan, serverägaren och de med *Hantera server*. @everyone kan aldrig vara ledning. Polisrollen, startrollen, I Tjänst och Inaktiv gör aldrig någon till ledning, även om de ligger högt upp i listan.
+Ledningen är de roller och personer du valt under 👑 Välj ledning, roller ovanför dem i rollistan (går att stänga av), serverägaren och de med *Hantera server*. @everyone kan aldrig vara ledning. Polisrollen, startrollen, I Tjänst och Inaktiv gör aldrig någon till ledning, även om de ligger högt upp i listan.
 
 ---
 

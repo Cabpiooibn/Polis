@@ -1,7 +1,7 @@
 // /setup – all, utseende, visa och en sak i taget (setupone.js). Allt finns också i /inställningar.
 const db = require('../db');
 const {
-  COLORS, EPHEMERAL, embed, managerRoles, isManager,
+  COLORS, EPHEMERAL, embed, managerRoles, managerUsers, isManager,
 } = require('../util');
 const activity = require('./activity');
 const setupAll = require('./setupall');
@@ -54,7 +54,7 @@ async function handleSetup(interaction) {
         { name: 'Välkomst', value: c.welcome && !c.welcome.disabled ? `Kanal: ${mention('ch', c.welcome.channel)}\nRoll: ${mention('role', c.welcome.role)}\nText: ${c.welcome.text ? 'egen' : 'standard'}` : 'Av' },
         { name: 'Tjänst', value: c.duty ? `Panel: ${mention('ch', d.panelChannel)}\nTjänstroll: ${mention('role', d.role)}\nLogg: ${mention('ch', d.logChannel)}\n"Är du kvar?": ${d.checkHours ? `efter ${d.checkHours} h` : 'av'} · Max pass: ${d.maxHours} h\nPåminnelse att stämpla ut: ${d.remindEvery ? `${d.remindEvery === 1 ? 'varje timme' : `var ${d.remindEvery}:e timme`} i ${mention('ch', d.remindChannel || d.panelChannel)}` : 'av'}` : 'Inte inställt' },
         { name: 'Inaktivitet', value: c.inactivity ? `Panel: ${mention('ch', c.inactivity.panelChannel)}\nAnsökningar: ${mention('ch', c.inactivity.reviewChannel)}\nLogg: ${mention('ch', c.inactivity.logChannel)}\nRoll: ${mention('role', c.inactivity.role)}\nVarna inaktiva: ${c.inactivity.warn === false ? 'av' : `på (efter ${c.req?.inactiveDays || 14} dagar)`}` : 'Inte inställt' },
-        { name: 'Ledning', value: managerRoles(g).length ? managerRoles(g).map((r) => mention('role', r)).join(' ') : 'Bara de med Hantera server' },
+        { name: 'Ledning', value: [...managerRoles(g).map((r) => mention('role', r)), ...managerUsers(g).map((id) => `<@${id}>`)].join(' ') || 'Bara de med Hantera server' },
         { name: 'Veckomål', value: c.req ? `${c.req.hours ? `${c.req.hours} h per person` : 'Inget personligt mål'} för ${mention('role', c.req.role)}${c.req.teamHours ? ` · lagmål ${c.req.teamHours} h` : ''}\nRapport: ${mention('ch', c.req.channel || c.duty?.logChannel)}\nPåminnelser: ${c.req.reminders ? 'på' : 'av'}` : 'Inget' },
       );
     return interaction.reply({ embeds: [e], flags: EPHEMERAL });

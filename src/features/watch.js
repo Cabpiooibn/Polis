@@ -123,7 +123,7 @@ async function check(guild) {
       embeds: [embed(guild, COLORS.red)
         .setTitle(`🚨 ${results.length} ${results.length === 1 ? 'polis har' : 'poliser har'} inte varit i tjänst på ${res.limit}+ dagar`)
         .setDescription(fit(results.map((r) => `<@${r.id}> · **${r.days} dagar** · ${lastSeen(r)} · ${r.dm ? '📩 påmind i DM' : '❌ DM stängda'}`), 3800))
-        .setFooter({ text: 'Hela listan: tryck på knappen, eller 👑 Ledning › 🚨 Inaktiva' })],
+        .setFooter({ text: 'Hela listan: tryck på knappen, eller /ledning › 🚨 Inaktiva' })],
       components: [buttons.quick('showInactive', 'lead')],
       allowedMentions: { parse: [] },
     });

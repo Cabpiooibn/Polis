@@ -49,7 +49,7 @@ function previewPayload(guild) {
       ...lines,
       '',
       `Nya kanaler hamnar i kategorin **${CATEGORY}**, som bara ${leaders.length ? leaders.map((r) => `<@&${r}>`).join(' ') : 'admins'} och boten ser.`,
-      leaders.length ? '' : 'ℹ️ Välj ledningsroller under 👑 Ledning först om ledningen ska se loggarna.',
+      leaders.length ? '' : 'ℹ️ Välj ledning under 👑 Välj ledning i `/ledning` först om ledningen ska se loggarna.',
     ].join('\n'));
   const row = buttons.row(buttons.custom('struct:go', 'Skapa loggkanaler', '📁', buttons.GREEN), buttons.custom('menu:main', 'Avbryt'));
   return { embeds: [e], components: [row], allowedMentions: { parse: [] } };

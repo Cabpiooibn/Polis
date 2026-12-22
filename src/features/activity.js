@@ -8,7 +8,7 @@ const db = require('../db');
 const t = require('../time');
 const {
   COLORS, EPHEMERAL, embed, addRole, removeRole, fetchMember, isManager, bar, fit, fetchTextChannel, removeOldPanels,
-  roleProblem, sendFirst, ensureBotAccess, queueRole, inOrder, fetchAllMembers, sendLog, inParallel,
+  roleProblem, managerUsers, sendFirst, ensureBotAccess, queueRole, inOrder, fetchAllMembers, sendLog, inParallel,
 } = require('../util');
 
 const DEFAULTS = { checkHours: 4, maxHours: 12, remindEvery: 2 };
@@ -885,7 +885,7 @@ async function doMoveRole(guild, use, oldId) {
 async function syncLeft(guild) {
   const g = db.guild(guild.id);
   const ids = new Set([...Object.keys(g.stats), ...Object.keys(g.duty)]);
-  if (!ids.size) return true;
+  if (!ids.size && !managerUsers(g).length) return true;
   // är listan inte komplett rörs inget
   if (!(await fetchAllMembers(guild)) || guild.members.cache.size < guild.memberCount * 0.95) return false;
   for (const id of ids) {
@@ -893,6 +893,7 @@ async function syncLeft(guild) {
     if (g.duty[id]) await clockOut(guild, id, { reason: 'left' });
     else g.stats[id].left ??= Date.now();
   }
+  await require('./leaders').onLeave(guild, managerUsers(g).filter((id) => !guild.members.cache.has(id)));
   db.save();
   return true;
 }

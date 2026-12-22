@@ -7,6 +7,7 @@ const { registerCommands, clearGlobalCommands } = require('./commandsync');
 const welcome = require('./features/welcome');
 const activity = require('./features/activity');
 const inactivity = require('./features/inactivity');
+const leaders = require('./features/leaders');
 const report = require('./features/report');
 const stats = require('./features/stats');
 const watch = require('./features/watch');
@@ -104,6 +105,7 @@ client.on(Events.GuildMemberRemove, (member) => {
   const g = db.guild(member.guild.id);
   // syns inte längre i topplistor och rapporter (tiden finns kvar om hen kommer tillbaka)
   if (g.stats[member.id]) { g.stats[member.id].left = Date.now(); db.save(); }
+  leaders.onLeave(member.guild, [member.id]).catch((err) => console.warn('Ledningen när någon lämnade:', err.message));
   if (!g.duty[member.id]) return;
   activity.clockOut(member.guild, member.id, { reason: 'left' }).catch((err) => console.warn('Utstämpling när någon lämnade:', err.message));
 });

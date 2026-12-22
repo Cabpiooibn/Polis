@@ -60,6 +60,7 @@ async function handle(interaction, sub) {
     }
     if (sub === 'inaktivitetskanal' && !g.config.inactivity?.reviewChannel) lines.push('Välj också var ledningen ska få anmälningarna: `/setup granskningskanal`.');
     if (sub === 'välkomstkanal') lines.push('Välkomsten är påslagen. Ändra texten eller stäng av den under 👋 Välkomst i `/inställningar`.');
+    if (['logChannel', 'reviewChannel'].includes(item.field)) await require('./leaders').syncAccess(guild);
     require('./activity').schedulePanel(guild);
     return done(lines.join('\n'));
   }
@@ -73,10 +74,11 @@ async function handle(interaction, sub) {
 
   if (sub === 'ledningsroll') {
     const roles = managerRoles(g).filter((id) => id !== role.id);
-    if (roles.length >= 5) return done('❌ Det finns redan 5 ledningsroller. Ta bort någon under 👑 Ledning i `/inställningar` först.', COLORS.red);
+    if (roles.length >= 5) return done('❌ Det finns redan 5 ledningsroller. Ta bort någon under 👑 Välj ledning i `/ledning` först.', COLORS.red);
     g.config.managerRoles = [...roles, role.id];
     db.save();
-    return done(`✅ ${role} är ledning.\nLedningsroller nu: ${g.config.managerRoles.map((id) => `<@&${id}>`).join(' ')}\n${leadSummary(guild, g)}\n\nTa bort en ledningsroll under 👑 Ledning i \`/inställningar\`.`);
+    await require('./leaders').syncAccess(guild, [role.id]);
+    return done(`✅ ${role} är ledning.\nLedningsroller nu: ${g.config.managerRoles.map((id) => `<@&${id}>`).join(' ')}\n${leadSummary(guild, g)}\n\nÄndra eller välj enskilda personer under 👑 Välj ledning i \`/ledning\`.`);
   }
 
   const old = g.config[item.section]?.[item.field];

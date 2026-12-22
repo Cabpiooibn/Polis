@@ -38,12 +38,13 @@ const BUTTONS = {
   repLast: ['rep:forra', 'Förra veckan', '⏮️', GRAY],
   repRefresh: ['rep:refresh', 'Uppdatera', '🔄', GRAY],
   // ledning
-  lead: ['led:hem', 'Ledning', '👑', GRAY],
+  lead: ['led:hem', 'Ledning', '👑', GRAY], // bara i ledningens logg – annars /ledning
   leadBack: ['led:hem:u', 'Tillbaka', '⬅️', GRAY],
   onDuty: ['led:tjanst', 'I tjänst', '🚓', GRAY],
   requests: ['led:anm', 'Anmälningar', '📥', GRAY],
   inactive: ['led:inaktiva', 'Inaktiva', '🚨', GRAY],
   report: ['led:rapport:vecka', 'Veckorapport', '📊', GRAY],
+  leaders: ['menu:lead', 'Välj ledning', '👑', GRAY],
   settings: ['menu:main', 'Inställningar', '⚙️', GRAY],
   showInactive: ['menu:act:inactList', 'Visa alla inaktiva', '📋', GRAY],
   // en polis (ledningen)
@@ -78,7 +79,7 @@ const toggle = (id, label, on, emoji, disabled = false) => custom(id, `${label}:
 // ---------- Rader som används på flera ställen ----------
 
 // Under tjänstepanelen
-const dutyPanel = () => [row(button('in'), button('out')), row(button('page'), button('top'), button('away'), button('lead'))];
+const dutyPanel = () => [row(button('in'), button('out')), row(button('page'), button('top'), button('away'))];
 
 // Flikarna på Min sida. Fliken man är på är blå – ett tryck på den hämtar allt på nytt.
 const TABS = ['me', 'hist', 'away', 'top'];
