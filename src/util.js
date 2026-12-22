@@ -1,0 +1,311 @@
+const {
+  EmbedBuilder, PermissionFlagsBits, MessageFlags, OverwriteType,
+} = require('discord.js');
+
+const COLORS = {
+  blue: 0x3b86e0,
+  ice: 0x5fb8f0,
+  gold: 0xf2c14e,
+  green: 0x2ecc71,
+  red: 0xe74c3c,
+  gray: 0x7f8c8d,
+};
+
+const EPHEMERAL = MessageFlags.Ephemeral;
+
+function brandName(guild) {
+  try { return require('./db').guild(guild.id).config.look?.name || guild.name; } catch { return guild.name; }
+}
+
+function brandColor(guild) {
+  try { return require('./db').guild(guild.id).config.look?.color ?? COLORS.ice; } catch { return COLORS.ice; }
+}
+
+// color = null -> serverns egen färg
+function embed(guild, color = null) {
+  const e = new EmbedBuilder().setColor(color ?? (guild ? brandColor(guild) : COLORS.ice)).setTimestamp(new Date());
+  if (guild) e.setFooter({ text: brandName(guild), iconURL: guild.iconURL() ?? undefined });
+  return e;
+}
+
+function managerRoles(g) {
+  const c = g?.config || {};
+  if (Array.isArray(c.managerRoles)) return c.managerRoles;
+  return c.managerRole ? [c.managerRole] : [];
+}
+
+// Ledning = serverägaren, "Hantera server", en ledningsroll – eller en roll som ligger ovanför ledningen i rollistan
+function isManager(member, g) {
+  if (!member) return false;
+  if (member.guild?.ownerId && member.id === member.guild.ownerId) return true;
+  if (member.permissions?.has(PermissionFlagsBits.ManageGuild)) return true;
+  const ids = managerRoles(g).filter((id) => id !== member.guild?.id); // @everyone räknas aldrig som ledning
+  const cache = member.roles?.cache;
+  if (!cache) return false;
+  if (ids.some((r) => cache.has(r))) return true;
+  // "Över ledningen": högsta egna roll (inte bot-/boostroller) ligger ovanför den lägsta ledningsrollen
+  const roleCache = member.guild?.roles?.cache;
+  if (!roleCache || typeof cache.values !== 'function') return false;
+  const leadPositions = ids.map((id) => roleCache.get(id)?.position).filter((p) => typeof p === 'number');
+  if (!leadPositions.length) return false;
+  const lowestLead = Math.min(...leadPositions);
+  const own = [...cache.values()].filter((r) => r && !r.managed && r.id !== member.guild.id).map((r) => r.position);
+  return own.length > 0 && Math.max(...own) > lowestLead;
+}
+
+// Roller som ligger ovanför den lägsta ledningsrollen – de räknas också som ledning (visas så att man kan kolla)
+function rolesAboveLead(guild, g) {
+  const ids = managerRoles(g).filter((id) => id !== guild.id);
+  const pos = ids.map((id) => guild.roles.cache.get(id)?.position).filter((p) => typeof p === 'number');
+  if (!pos.length) return [];
+  const lowest = Math.min(...pos);
+  return [...guild.roles.cache.values()]
+    .filter((r) => r.position > lowest && !r.managed && r.id !== guild.id && !ids.includes(r.id))
+    .sort((a, b) => b.position - a.position);
+}
+
+function leadSummary(guild, g, max = 8) {
+  const above = rolesAboveLead(guild, g);
+  if (!above.length) return 'Inga andra roller ligger ovanför ledningen.';
+  const shown = above.slice(0, max).map((r) => `${r}`).join(' ');
+  return `Räknas också som ledning (ligger ovanför): ${shown}${above.length > max ? ` och ${above.length - max} till` : ''}`;
+}
+
+async function fetchTextChannel(guild, id) {
+  if (!id) return null;
+  try {
+    const ch = guild.channels.cache.get(id) ?? (await guild.channels.fetch(id));
+    return ch?.isTextBased() ? ch : null;
+  } catch {
+    return null;
+  }
+}
+
+async function send(guild, channelId, payload) {
+  const ch = await fetchTextChannel(guild, channelId);
+  if (!ch) return null;
+  await ensureBotAccess(guild, ch); // fixar botens behörighet i kanalen om den saknas
+  try {
+    return await ch.send(payload);
+  } catch (err) {
+    console.warn(`[${guild.name}] Kunde inte skriva i kanal ${channelId}: ${err.message}`);
+    return null;
+  }
+}
+
+// Knapprad som poliserna kan trycka på under rapporter och påminnelser (svaren är privata)
+function quickButtons(...which) {
+  const { ActionRowBuilder, ButtonBuilder, ButtonStyle } = require('discord.js');
+  const all = {
+    out: () => new ButtonBuilder().setCustomId('duty:out').setLabel('Gå ur tjänst').setEmoji('🔴').setStyle(ButtonStyle.Danger),
+    me: () => new ButtonBuilder().setCustomId('duty:me').setLabel('Min tid').setEmoji('📊').setStyle(ButtonStyle.Primary),
+    top: () => new ButtonBuilder().setCustomId('duty:top').setLabel('Topplista').setEmoji('🏆').setStyle(ButtonStyle.Secondary),
+    stats: () => new ButtonBuilder().setCustomId('duty:stats').setLabel('Statistik').setEmoji('📈').setStyle(ButtonStyle.Secondary),
+    inactive: () => new ButtonBuilder().setCustomId('menu:act:inactList').setLabel('Visa alla inaktiva').setEmoji('📋').setStyle(ButtonStyle.Secondary),
+  };
+  return new ActionRowBuilder().addComponents(which.map((k) => all[k]()));
+}
+
+// Vad boten behöver i en kanal för att kunna skriva sina meddelanden
+const CHANNEL_NEEDS = [
+  [PermissionFlagsBits.ViewChannel, 'Visa kanal'], [PermissionFlagsBits.SendMessages, 'Skicka meddelanden'],
+  [PermissionFlagsBits.EmbedLinks, 'Bädda in länkar'], [PermissionFlagsBits.AttachFiles, 'Bifoga filer'],
+  [PermissionFlagsBits.ReadMessageHistory, 'Läs meddelandehistorik'],
+];
+
+function channelMissing(guild, channel) {
+  const perms = channel?.permissionsFor?.(guild.members.me);
+  return CHANNEL_NEEDS.filter(([bit]) => !perms?.has(bit)).map(([, n]) => n);
+}
+
+// Ge boten det den behöver i kanalen (om den får ändra kanalens behörigheter). Returnerar det som fortfarande saknas.
+// Misslyckas det försöker boten inte igen i samma kanal förrän efter 30 min.
+const accessFailed = new Map();
+async function ensureBotAccess(guild, channel) {
+  if (!channel) return ['kanalen finns inte'];
+  let missing = channelMissing(guild, channel);
+  if (!missing.length) return missing;
+  const me = guild.members.me;
+  if (!me?.permissions.has(PermissionFlagsBits.ManageRoles) && !me?.permissions.has(PermissionFlagsBits.Administrator)) return missing;
+  if (Date.now() - (accessFailed.get(channel.id) || 0) < 30 * 60000) return missing;
+  try {
+    await channel.permissionOverwrites.edit(me.id, {
+      ViewChannel: true, SendMessages: true, EmbedLinks: true, AttachFiles: true, ReadMessageHistory: true,
+    }, { type: OverwriteType.Member, reason: 'IBRP Polisbot: behöver kunna skriva här' });
+    // Hämta kanalen igen så att de nya behörigheterna syns direkt
+    await guild.channels.fetch(channel.id, { force: true }).catch(() => null);
+    missing = channelMissing(guild, channel);
+    if (!missing.length) console.log(`[${guild.name}] Gav boten behörighet i #${channel.name}.`);
+    else accessFailed.set(channel.id, Date.now());
+  } catch (err) {
+    accessFailed.set(channel.id, Date.now());
+    console.warn(`[${guild.name}] Kunde inte ge boten behörighet i #${channel.name}: ${err.message}`);
+  }
+  return missing;
+}
+
+/**
+ * Skicka i första kanalen som fungerar. Fixar botens behörighet om det går.
+ * Returnerar { msg, channelId, problems: [{ id, why }] }.
+ */
+async function sendFirst(guild, channelIds, payload) {
+  const problems = [];
+  for (const id of [...new Set(channelIds.filter(Boolean))]) {
+    const ch = await fetchTextChannel(guild, id);
+    if (!ch) { problems.push({ id, why: 'kanalen finns inte längre' }); continue; }
+    const missing = await ensureBotAccess(guild, ch);
+    if (missing.length) { problems.push({ id, why: `boten saknar ${missing.join(', ')}` }); continue; }
+    try {
+      const msg = await ch.send(payload);
+      return { msg, channelId: id, problems };
+    } catch (err) {
+      problems.push({ id, why: err.message });
+    }
+  }
+  return { msg: null, channelId: null, problems };
+}
+
+// Kan boten ge/ta bort rollen?
+function roleProblem(guild, roleId) {
+  const role = guild.roles.cache.get(roleId);
+  if (!role) return 'Rollen finns inte längre.';
+  const me = guild.members.me;
+  if (!me.permissions.has(PermissionFlagsBits.ManageRoles)) return 'Boten saknar behörigheten **Hantera roller**.';
+  if (role.managed) return `${role} styrs av en annan integration och kan inte delas ut.`;
+  if (role.position >= me.roles.highest.position) {
+    return `Botens roll måste ligga **ovanför** ${role} i rollistan (Serverinställningar › Roller).`;
+  }
+  return null;
+}
+
+async function addRole(member, roleId, reason) {
+  if (!roleId || !member || member.roles.cache.has(roleId)) return true;
+  try { await member.roles.add(roleId, reason); return true; } catch (err) {
+    console.warn(`Kunde inte ge roll ${roleId} till ${member.user.tag}: ${err.message}`);
+    return false;
+  }
+}
+
+async function removeRole(member, roleId, reason) {
+  if (!roleId || !member || !member.roles.cache.has(roleId)) return true;
+  try { await member.roles.remove(roleId, reason); return true; } catch (err) {
+    console.warn(`Kunde inte ta bort roll ${roleId} från ${member.user.tag}: ${err.message}`);
+    return false;
+  }
+}
+
+// Gick det inte att ge eller ta bort en roll (t.ex. Discord strulade en stund)? Spara det och försök igen varje minut.
+// kind: 'duty' (I Tjänst) eller 'inact' (Inaktiv) – så att det bara görs om det fortfarande stämmer.
+function queueRole(g, userId, roleId, want, kind) {
+  if (!roleId) return;
+  g.roleRetry = (g.roleRetry || []).filter((x) => !(x.userId === userId && x.roleId === roleId));
+  g.roleRetry.push({ userId, roleId, want, kind, since: Date.now() });
+  require('./db').save();
+}
+
+async function fetchMember(guild, userId) {
+  try { return guild.members.cache.get(userId) ?? (await guild.members.fetch(userId)); } catch { return null; }
+}
+
+// Hela medlemslistan – högst var 10:e minut per server (Discord begränsar det, och boten får ändringar löpande ändå)
+const membersFetchedAt = new Map();
+async function fetchAllMembers(guild) {
+  if (Date.now() - (membersFetchedAt.get(guild.id) || 0) < 600000) return;
+  membersFetchedAt.set(guild.id, Date.now());
+  try { await guild.members.fetch({ time: 30000 }); } catch (err) { console.warn(`[${guild.name}] Kunde inte hämta alla medlemmar (använder de kända): ${err.message}`); }
+}
+
+// ▰▰▰▱▱▱ 50 %
+function bar(frac, len = 12) {
+  const f = Math.max(0, Math.min(1, Number.isFinite(frac) ? frac : 0));
+  const n = Math.round(f * len);
+  return `${'▰'.repeat(n)}${'▱'.repeat(len - n)} ${Math.floor(f * 100)} %`;
+}
+
+// Lista som får plats i ett embed-fält (max 1024 tecken)
+function fit(lines, max = 1024, empty = '–') {
+  let out = '';
+  let i = 0;
+  for (; i < lines.length; i++) {
+    const add = (out ? '\n' : '') + lines[i];
+    if ((out + add).length > max - 25) break;
+    out += add;
+  }
+  if (i < lines.length) out += `\n…och ${lines.length - i} till`;
+  return out || empty;
+}
+
+// Byt panelkanal men kom ihåg den gamla panelen så att den kan tas bort när den nya läggs upp
+function setPanelChannel(section, channelId) {
+  if (section.panelChannel && section.panelChannel !== channelId && section.panelMessageId) {
+    section.prevPanelChannel = section.panelChannel;
+    section.prevPanelMessageId = section.panelMessageId;
+    section.panelMessageId = null;
+  }
+  section.panelChannel = channelId ?? null;
+  return section;
+}
+
+// Ta bort gamla panelmeddelanden innan en ny panel läggs upp (så det inte blir dubbletter)
+async function removeOldPanels(guild, section) {
+  if (!section) return;
+  const pairs = [[section.prevPanelChannel, section.prevPanelMessageId], [section.panelChannel, section.panelMessageId]];
+  for (const [ch, msg] of pairs) {
+    if (!ch || !msg) continue;
+    const channel = await fetchTextChannel(guild, ch);
+    const old = await channel?.messages.fetch(msg).catch(() => null);
+    if (typeof old?.delete === 'function') await old.delete().catch(() => {});
+  }
+  delete section.prevPanelChannel;
+  delete section.prevPanelMessageId;
+}
+
+// Discord tillåter högst 6000 tecken totalt i alla embeds i ett meddelande
+function embedsLength(embeds) {
+  let n = 0;
+  for (const e of embeds) {
+    const d = e.data ?? e;
+    n += (d.title?.length || 0) + (d.description?.length || 0) + (d.footer?.text?.length || 0) + (d.author?.name?.length || 0);
+    for (const f of d.fields || []) n += f.name.length + f.value.length;
+  }
+  return n;
+}
+
+// Korta de längsta fälten/beskrivningarna tills allt får plats
+function shrinkEmbeds(embeds, max = 5800) {
+  let guard = 0;
+  while (embedsLength(embeds) > max && guard++ < 50) {
+    let best = null;
+    for (const e of embeds) {
+      const d = e.data ?? e;
+      if (d.description && (!best || d.description.length > best.len)) best = { obj: d, key: 'description', len: d.description.length };
+      for (const f of d.fields || []) if (!best || f.value.length > best.len) best = { obj: f, key: 'value', len: f.value.length };
+    }
+    if (!best || best.len < 40) break;
+    const lines = best.obj[best.key].split('\n');
+    const keep = Math.max(1, Math.floor(lines.length * 0.7));
+    best.obj[best.key] = keep < lines.length
+      ? `${lines.slice(0, keep).join('\n')}\n…och ${lines.length - keep} till`
+      : `${best.obj[best.key].slice(0, Math.floor(best.len * 0.7))}…`;
+  }
+  return embeds;
+}
+
+// Kom ihåg allt boten skapar, så att /setup rensa kan ta bort exakt det
+function trackCreated(guild, kind, id) {
+  if (!id) return;
+  const g = require('./db').guild(guild.id);
+  g.created ??= { channels: [], roles: [] };
+  if (!g.created[kind].includes(id)) g.created[kind].push(id);
+  require('./db').save();
+}
+
+async function dm(user, payload) {
+  try { await user.send(payload); return true; } catch { return false; }
+}
+
+module.exports = {
+  quickButtons, channelMissing, ensureBotAccess, sendFirst,
+  COLORS, EPHEMERAL, embed, isManager, managerRoles, brandName, brandColor, fetchTextChannel, send, roleProblem,
+  addRole, removeRole, queueRole, fetchMember, fetchAllMembers, dm, rolesAboveLead, leadSummary, bar, fit, setPanelChannel, removeOldPanels, embedsLength, shrinkEmbeds, trackCreated,
+};

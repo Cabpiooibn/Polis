@@ -1,0 +1,178 @@
+// Uppdaterar boten från GitHub utan länkar: skriv "uppdatera" i konsolen eller /uppdatera i Discord.
+// Hämtar källkoden från github.com/Cabpiooibn/Polis (main) och skriver bara över botens egna filer.
+// .env (token) och data/ (statistik) rörs aldrig.
+const fs = require('fs');
+const path = require('path');
+const zlib = require('zlib');
+
+const REPO = 'Cabpiooibn/Polis';
+const BRANCH = 'main';
+const TARBALL = `https://codeload.github.com/${REPO}/tar.gz/refs/heads/${BRANCH}`;
+const RAW_PKG = `https://raw.githubusercontent.com/${REPO}/${BRANCH}/package.json`;
+const ROOT = path.join(__dirname, '..');
+const ROOT_FILES = ['index.js', 'package.json', 'package-lock.json', 'README.md', 'START-HAR.txt', '.env.example', '.js', '*.js'];
+
+const allowed = (p) => p.startsWith('src/') || p.startsWith('assets/') || ROOT_FILES.includes(p);
+
+function currentVersion() {
+  try { return JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8')).version; } catch { return '0.0.0'; }
+}
+
+function compare(a, b) {
+  const pa = String(a).split('.').map((n) => parseInt(n, 10) || 0);
+  const pb = String(b).split('.').map((n) => parseInt(n, 10) || 0);
+  for (let i = 0; i < 3; i++) if ((pa[i] || 0) !== (pb[i] || 0)) return (pa[i] || 0) - (pb[i] || 0);
+  return 0;
+}
+
+async function download(url, ms = 90000) {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), ms);
+  try {
+    const res = await fetch(url, { signal: ctrl.signal, headers: { 'User-Agent': 'IBRP-Polisbot' } });
+    if (!res.ok) throw new Error(`GitHub svarade ${res.status}`);
+    return Buffer.from(await res.arrayBuffer());
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// ---- enkel tar-läsare (GitHub-tarbollar) ----
+const cstr = (buf, start, len) => {
+  const s = buf.subarray(start, start + len);
+  const end = s.indexOf(0);
+  return s.subarray(0, end === -1 ? s.length : end).toString('utf8');
+};
+
+function parsePax(data) {
+  const out = {};
+  let i = 0;
+  const s = data.toString('utf8');
+  while (i < s.length) {
+    const sp = s.indexOf(' ', i);
+    if (sp === -1) break;
+    const len = parseInt(s.slice(i, sp), 10);
+    if (!len) break;
+    const rec = s.slice(sp + 1, i + len - 1);
+    const eq = rec.indexOf('=');
+    if (eq > 0) out[rec.slice(0, eq)] = rec.slice(eq + 1);
+    i += len;
+  }
+  return out;
+}
+
+function parseTar(buf) {
+  const files = [];
+  let off = 0;
+  let longName = null;
+  let pax = null;
+  while (off + 512 <= buf.length) {
+    const h = buf.subarray(off, off + 512);
+    if (h.every((b) => b === 0)) break;
+    const name = cstr(h, 0, 100);
+    const prefix = cstr(h, 345, 155);
+    const size = parseInt(cstr(h, 124, 12).trim() || '0', 8);
+    const type = h[156] ? String.fromCharCode(h[156]) : '0';
+    const data = buf.subarray(off + 512, off + 512 + size);
+    off += 512 + Math.ceil(size / 512) * 512;
+    if (type === 'L') { longName = cstr(data, 0, size); continue; }
+    if (type === 'x') { pax = parsePax(data); continue; }
+    if (type === 'g') continue;
+    const full = pax?.path || longName || (prefix ? `${prefix}/${name}` : name);
+    longName = null;
+    pax = null;
+    if (type === '0' || type === '7') files.push({ name: full, data: Buffer.from(data) });
+  }
+  return files;
+}
+
+// Ta bort översta mappen (t.ex. "Polis-main/") och stoppa konstiga sökvägar
+function clean(name) {
+  const parts = name.split('/').slice(1);
+  if (!parts.length || parts.some((p) => p === '..' || p === '')) return null;
+  return parts.join('/');
+}
+
+async function fetchRelease() {
+  const tar = parseTar(zlib.gunzipSync(await download(TARBALL)));
+  const files = new Map();
+  for (const f of tar) {
+    const p = clean(f.name);
+    if (p && allowed(p)) files.set(p, f.data);
+  }
+  if (!files.has('package.json') || !files.has('src/bot.js') || !files.has('index.js')) {
+    throw new Error('Nedladdningen var ofullständig. Försök igen om en stund.');
+  }
+  const version = JSON.parse(files.get('package.json').toString('utf8')).version;
+  return { files, version };
+}
+
+function walk(dir) {
+  if (!fs.existsSync(dir)) return [];
+  return fs.readdirSync(dir, { withFileTypes: true }).flatMap((d) => {
+    const p = path.join(dir, d.name);
+    return d.isDirectory() ? walk(p) : [p];
+  });
+}
+
+function apply(files) {
+  // 1. skriv allt till en tillfällig mapp först
+  const tmp = path.join(ROOT, '.uppdatering');
+  fs.rmSync(tmp, { recursive: true, force: true });
+  for (const [p, data] of files) {
+    const dest = path.join(tmp, p);
+    fs.mkdirSync(path.dirname(dest), { recursive: true });
+    fs.writeFileSync(dest, data);
+  }
+  // 2. flytta in filerna
+  for (const p of files.keys()) {
+    const dest = path.join(ROOT, p);
+    fs.mkdirSync(path.dirname(dest), { recursive: true });
+    fs.copyFileSync(path.join(tmp, p), dest);
+  }
+  // 3. ta bort gamla källfiler som inte finns längre
+  const keep = new Set([...files.keys()].map((p) => path.join(ROOT, p)));
+  let removed = 0;
+  for (const f of walk(path.join(ROOT, 'src'))) {
+    if (!keep.has(f)) { fs.rmSync(f, { force: true }); removed++; }
+  }
+  fs.rmSync(tmp, { recursive: true, force: true });
+  return removed;
+}
+
+let running = false;
+/** Returnerar { updated, from, to, files, removed } */
+async function update({ force = false } = {}) {
+  if (running) throw new Error('En uppdatering pågår redan.');
+  running = true;
+  try {
+    const from = currentVersion();
+    const { files, version } = await fetchRelease();
+    if (!force && compare(version, from) <= 0) return { updated: false, from, to: version };
+    const removed = apply(files);
+    return {
+      updated: true, from, to: version, files: files.size, removed,
+    };
+  } finally {
+    running = false;
+  }
+}
+
+async function latestVersion() {
+  const pkg = JSON.parse((await download(RAW_PKG, 15000)).toString('utf8'));
+  return pkg.version;
+}
+
+// Starta om så att den nya koden laddas. Panelen startar boten igen av sig själv.
+function restart(beforeExit) {
+  console.log('\n🔄 Startar om för att använda den nya versionen (det här är inget fel).');
+  console.log('   Kommer boten inte tillbaka inom en minut: tryck Start i panelen.\n');
+  setTimeout(async () => {
+    try { await beforeExit?.(); } catch { /* ignorera */ }
+    process.exit(1);
+  }, 1500);
+}
+
+module.exports = {
+  update, latestVersion, currentVersion, compare, restart, parseTar, clean, allowed, REPO,
+};

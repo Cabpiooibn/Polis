@@ -1,0 +1,571 @@
+// /inställningar – hela setupen med knappar och listor (perfekt på mobilen)
+const {
+  ActionRowBuilder, ButtonBuilder, ButtonStyle, ChannelSelectMenuBuilder, RoleSelectMenuBuilder,
+  ChannelType, ModalBuilder, TextInputBuilder, TextInputStyle, LabelBuilder, PermissionFlagsBits,
+} = require('discord.js');
+const db = require('../db');
+const look = require('../look');
+const {
+  EPHEMERAL, embed, roleProblem, managerRoles, setPanelChannel, isManager, ensureBotAccess, leadSummary,
+} = require('../util');
+const activity = require('./activity');
+const inactivity = require('./inactivity');
+const welcome = require('./welcome');
+const structure = require('./structure');
+
+const TEXT = [ChannelType.GuildText, ChannelType.GuildAnnouncement];
+const ch = (id) => (id ? `<#${id}>` : '`–`');
+const ro = (id) => (id ? `<@&${id}>` : '`–`');
+const ok = (v) => (v ? '✅' : '⬜');
+
+// ----- hjälp -----
+// Förvalda värden får bara peka på kanaler/roller som finns kvar, annars vägrar Discord visa menyn
+function chSelect(guild, id, placeholder, current) {
+  const s = new ChannelSelectMenuBuilder().setCustomId(id).setPlaceholder(placeholder).setChannelTypes(...TEXT).setMinValues(0).setMaxValues(1);
+  if (current && guild.channels.cache.has(current)) s.setDefaultChannels(current);
+  return new ActionRowBuilder().addComponents(s);
+}
+function roleSelect(guild, id, placeholder, current, max = 1) {
+  const s = new RoleSelectMenuBuilder().setCustomId(id).setPlaceholder(placeholder).setMinValues(0).setMaxValues(max);
+  const cur = [...new Set([].concat(current || []))].filter((r) => r && guild.roles.cache.has(r)).slice(0, max);
+  if (cur.length) s.setDefaultRoles(...cur);
+  return new ActionRowBuilder().addComponents(s);
+}
+function btn(id, label, emoji, style = ButtonStyle.Secondary, disabled = false) {
+  const b = new ButtonBuilder().setCustomId(id).setLabel(label).setStyle(style).setDisabled(disabled);
+  if (emoji) b.setEmoji(emoji);
+  return b;
+}
+const back = () => btn('menu:main', 'Tillbaka', '⬅️');
+// Av/på-knappar ser likadana ut överallt: grön när det är på
+const toggle = (id, label, on, emoji, disabled = false) => btn(id, `${label}: ${on ? 'På' : 'Av'}`, emoji, on ? ButtonStyle.Success : ButtonStyle.Secondary, disabled);
+function channelProblem(guild, channelId) {
+  const channel = guild.channels.cache.get(channelId);
+  if (!channel) return null;
+  const perms = channel.permissionsFor(guild.members.me);
+  const need = [[PermissionFlagsBits.ViewChannel, 'Visa kanal'], [PermissionFlagsBits.SendMessages, 'Skicka meddelanden'], [PermissionFlagsBits.EmbedLinks, 'Bädda in länkar'], [PermissionFlagsBits.AttachFiles, 'Bifoga filer']];
+  const missing = need.filter(([bit]) => !perms?.has(bit)).map(([, n]) => n);
+  return missing.length ? `Boten saknar **${missing.join(', ')}** i ${channel}.` : null;
+}
+
+// Inställda kanaler som inte finns längre (t.ex. raderade av misstag)
+function gone(guild, c) {
+  const list = [['tjänstepanelen', c.duty?.panelChannel], ['aktivitetsloggen', c.duty?.logChannel], ['inaktivitetspanelen', c.inactivity?.panelChannel],
+    ['ansökningar', c.inactivity?.reviewChannel], ['inaktivitetsloggen', c.inactivity?.logChannel], ['veckorapporten', c.req?.channel], ['välkomst', c.welcome?.channel]];
+  return list.filter(([, id]) => id && !guild.channels.cache.has(id)).map(([n]) => n);
+}
+
+// Roller boten ska dela ut men inte kan (fel ordning, raderad) och behörigheter som saknas – visas överst i menyn
+function roleIssues(guild, c) {
+  const out = [];
+  const me = guild.members.me;
+  const need = [['Hantera roller', PermissionFlagsBits.ManageRoles], ['Bifoga filer', PermissionFlagsBits.AttachFiles],
+    ['Bädda in länkar', PermissionFlagsBits.EmbedLinks], ['Skicka meddelanden', PermissionFlagsBits.SendMessages]];
+  const missing = need.filter(([, bit]) => me && !me.permissions.has(bit)).map(([n]) => n);
+  if (missing.length) out.push(`Boten saknar behörigheten ${missing.map((n) => `**${n}**`).join(', ')}.`);
+  for (const [name, id] of [['I Tjänst', c.duty?.role], ['Inaktiv', c.inactivity?.role], ['Veckans polis', c.req?.mvpRole]]) {
+    if (!id || missing.includes('Hantera roller')) continue;
+    const problem = roleProblem(guild, id);
+    if (problem) out.push(`${name}: ${problem}`);
+  }
+  if (c.req?.role && !guild.roles.cache.has(c.req.role)) out.push('Polisrollen finns inte längre – välj en ny under 🎯 Veckomål.');
+  return out;
+}
+
+// ----- vyer -----
+function mainView(guild, note = '') {
+  const c = db.guild(guild.id).config;
+  const has = (id) => Boolean(id && guild.channels.cache.has(id)); // kanalen finns kvar
+  const e = embed(guild)
+    .setTitle(`⚙️ Inställningar · ${look.brandName(guild)}`)
+    .setDescription([
+      'Välj vad du vill ställa in. Allt sparas direkt.',
+      '',
+      `${ok(has(c.duty?.panelChannel))} **🚓 Aktivitet:** tjänstepanel, logg, tjänstroll och tider`,
+      `${ok(c.req?.role)} **🎯 Veckomål:** mål, rapport, påminnelser och veckans polis`,
+      `${ok(has(c.inactivity?.reviewChannel))} **💤 Inaktivitet:** panel, ansökningar, logg och roll`,
+      `${ok(managerRoles(db.guild(guild.id)).length)} **👑 Ledning:** vilka roller som är ledning`,
+      `✅ **🎨 Utseende:** namn, färg, banner och logga`,
+      `${ok(has(c.welcome?.channel) && !c.welcome?.disabled)} **👋 Välkomst:** meddelande, bildkort och startroll`,
+      '',
+      '⚡ **Fixa allt** gör samma sak som `/setup all`: hittar det som finns, skapar det som saknas och kopplar ihop allt.',
+      ...(gone(guild, c).length ? [`\n⚠️ Borttagna kanaler: ${gone(guild, c).join(', ')} – tryck **⚡ Fixa allt** eller välj nya.`] : []),
+      ...roleIssues(guild, c).map((x) => `⚠️ ${x}`),
+      note ? `\n${note}` : '',
+    ].join('\n'));
+  return {
+    embeds: [e],
+    components: [
+      new ActionRowBuilder().addComponents(btn('menu:duty', 'Aktivitet', '🚓', ButtonStyle.Primary), btn('menu:req', 'Veckomål', '🎯', ButtonStyle.Primary), btn('menu:inact', 'Inaktivitet', '💤', ButtonStyle.Primary)),
+      new ActionRowBuilder().addComponents(btn('menu:lead', 'Ledning', '👑', ButtonStyle.Primary), btn('menu:look', 'Utseende', '🎨', ButtonStyle.Primary), btn('menu:welcome', 'Välkomst', '👋', ButtonStyle.Primary)),
+      new ActionRowBuilder().addComponents(btn('menu:build', 'Fixa allt', '⚡', ButtonStyle.Success), btn('menu:close', 'Stäng', '✖️')),
+    ],
+    files: [],
+    attachments: [],
+  };
+}
+
+function dutyView(guild, note = '') {
+  const d = activity.cfg(db.guild(guild.id));
+  const e = embed(guild)
+    .setTitle('🚓 Aktivitet')
+    .setDescription([
+      `**Tjänstepanel:** ${ch(d.panelChannel)}${d.panelMessageId ? ' (upplagd)' : ''}`,
+      `**Aktivitetslogg:** ${ch(d.logChannel)}`,
+      `**Tjänstroll:** ${ro(d.role)}`,
+      `**"Är du kvar?":** ${d.checkHours ? `efter ${d.checkHours} h` : 'av'} · **Längsta pass:** ${d.maxHours} h`,
+      `**⏰ Påminnelse att stämpla ut:** ${d.remindEvery ? `${d.remindEvery === 1 ? 'varje timme' : `var ${d.remindEvery}:e timme`} i ${ch(d.remindChannel || d.panelChannel)}${d.remindChannel ? '' : ' (tjänstekanalen)'} – pingar ${ro(d.role)} när någon är i tjänst` : 'av'}`,
+      '',
+      'Välj kanaler och roll nedan. Tryck sedan på **Lägg upp panelen**.',
+      note ? `\n${note}` : '',
+    ].join('\n'));
+  return {
+    embeds: [e],
+    components: [
+      chSelect(guild, 'menu:set:duty.panelChannel', '📌 Kanal för tjänstepanelen', d.panelChannel),
+      chSelect(guild, 'menu:set:duty.logChannel', '📊 Kanal för aktivitetsloggen', d.logChannel),
+      roleSelect(guild, 'menu:set:duty.role', '🟢 Roll när man är i tjänst', d.role),
+      chSelect(guild, 'menu:set:duty.remindChannel', '⏰ Kanal för påminnelsen att stämpla ut', d.remindChannel),
+      new ActionRowBuilder().addComponents(
+        btn('menu:act:dutyPanel', 'Lägg upp panelen', '📌', ButtonStyle.Success, !d.panelChannel),
+        btn('menu:act:dutyTimes', 'Ändra tider', '⏱️'),
+        btn('menu:act:dutyRemind', 'Påminnelse', '⏰'),
+        btn('menu:act:dutyRemindNow', 'Testa påminnelse', '📣', ButtonStyle.Secondary, !(d.remindChannel || d.panelChannel)),
+        back(),
+      ),
+    ],
+  };
+}
+
+function reqView(guild, note = '') {
+  const r = db.guild(guild.id).config.req || {};
+  const e = embed(guild)
+    .setTitle('🎯 Veckomål')
+    .setDescription([
+      `**Polisroll** (målet gäller den): ${ro(r.role)}`,
+      `**Personligt mål:** ${r.hours ? `${r.hours} h per vecka` : '–'} · **Lagmål:** ${r.teamHours ? `${r.teamHours} h` : '–'}`,
+      `**Veckorapport** (måndag 00:05): ${ch(r.channel)}`,
+      `**Påminnelser** (fredag 18:00): ${r.reminders ? 'på' : 'av'} · kanal ${ch(r.reminderChannel)}`,
+      `**Veckans polis-roll:** ${ro(r.mvpRole)}`,
+      `**Flagga inaktiva efter:** ${r.inactiveDays || 14} dagar`,
+      '',
+      require('./report').statusLine(guild),
+      note ? `\n${note}` : '',
+    ].join('\n'));
+  return {
+    embeds: [e],
+    components: [
+      roleSelect(guild, 'menu:set:req.role', '👮 Polisroll – vilka veckomålet gäller', r.role),
+      chSelect(guild, 'menu:set:req.channel', '🏆 Kanal för veckorapporten', r.channel),
+      chSelect(guild, 'menu:set:req.reminderChannel', '🔔 Kanal för påminnelser', r.reminderChannel),
+      roleSelect(guild, 'menu:set:req.mvpRole', '⭐ Roll för veckans polis', r.mvpRole),
+      new ActionRowBuilder().addComponents(btn('menu:act:reqHours', 'Ändra mål', '🎯', ButtonStyle.Primary), toggle('menu:act:reqRemind', 'Påminnelser', r.reminders, '🔔'), btn('menu:act:reqPanel', 'Panel', '📌', ButtonStyle.Success, !r.channel), btn('menu:act:reqSend', 'Skicka nu', '📤'), back()),
+    ],
+  };
+}
+
+function inactView(guild, note = '') {
+  const i = db.guild(guild.id).config.inactivity || {};
+  const e = embed(guild)
+    .setTitle('💤 Inaktivitet')
+    .setDescription([
+      `**Panel** (knappen för anmälan): ${ch(i.panelChannel)}${i.panelMessageId ? ' (upplagd)' : ''}`,
+      `**Ansökningar** (ledningen godkänner): ${ch(i.reviewChannel)}`,
+      `**Inaktivitetslogg:** ${ch(i.logChannel)}`,
+      `**Inaktivroll:** ${ro(i.role)}`,
+      ...(i.reviewChannel && channelProblem(guild, i.reviewChannel) ? [`⚠️ ${channelProblem(guild, i.reviewChannel)} Anmälningar hamnar i loggen tills det är fixat – välj kanalen igen nedan så försöker boten fixa det.`] : []),
+      `**Varna inaktiva:** ${i.warn === false ? 'av' : `på – poliser som inte varit i tjänst på ${db.guild(guild.id).config.req?.inactiveDays || 14} dagar får en påminnelse i DM och ledningen får veta (varje dag kl. 12)`}`,
+      note ? `\n${note}` : '',
+    ].join('\n'));
+  return {
+    embeds: [e],
+    components: [
+      chSelect(guild, 'menu:set:inactivity.panelChannel', '📝 Kanal för inaktivitetspanelen', i.panelChannel),
+      chSelect(guild, 'menu:set:inactivity.reviewChannel', '📥 Kanal där ledningen godkänner', i.reviewChannel),
+      chSelect(guild, 'menu:set:inactivity.logChannel', '💤 Kanal för inaktivitetsloggen', i.logChannel),
+      roleSelect(guild, 'menu:set:inactivity.role', '💤 Roll under inaktivitet', i.role),
+      new ActionRowBuilder().addComponents(
+        btn('menu:act:inactPanel', 'Lägg upp panelen', '📌', ButtonStyle.Success, !i.panelChannel || !i.reviewChannel),
+        toggle('menu:act:inactWarn', 'Varna inaktiva', i.warn !== false, '🚨'),
+        btn('menu:act:inactList', 'Visa inaktiva', '📋'),
+        back(),
+      ),
+    ],
+  };
+}
+
+function leadView(guild, note = '') {
+  const roles = managerRoles(db.guild(guild.id));
+  const e = embed(guild)
+    .setTitle('👑 Ledning')
+    .setDescription([
+      `**Ledningsroller:** ${roles.length ? roles.map(ro).join(' ') : '`–` (bara de med *Hantera server*)'}`,
+      ...(roles.length ? [leadSummary(guild, db.guild(guild.id))] : []),
+      '',
+      'Ledningen kan godkänna inaktivitet, justera tid, stämpla ut andra och se rapporter. Du kan välja upp till 5 roller.',
+      note ? `\n${note}` : '',
+    ].join('\n'));
+  return { embeds: [e], components: [roleSelect(guild, 'menu:set:managerRoles', '👑 Välj ledningsroller', roles, 5), new ActionRowBuilder().addComponents(back())] };
+}
+
+function lookView(guild, note = '') {
+  const l = look.look(guild);
+  const brand = look.branding(guild);
+  const e = embed(guild)
+    .setTitle('🎨 Utseende')
+    .setDescription([
+      `**Namn:** ${look.brandName(guild)} · **Färg:** #${(l.color ?? 0).toString(16).padStart(6, '0').toUpperCase()}`,
+      `**Banner:** ${l.banner ? (l.bannerExt ? 'egen' : 'IceBear-standard') : 'av'} · **Logga:** ${l.logo ? (l.logoExt ? 'egen' : 'IceBear-standard') : 'av'}`,
+      '',
+      'Egen bild? Skriv `/setup utseende` och välj en bild under `banner` eller `logga`.',
+      note ? `\n${note}` : '',
+    ].join('\n'));
+  if (brand.thumb) e.setThumbnail(brand.thumb);
+  return {
+    embeds: [...brand.topEmbeds, e],
+    files: brand.files,
+    attachments: [],
+    components: [
+      new ActionRowBuilder().addComponents(btn('menu:act:lookEdit', 'Namn & färg', '✏️', ButtonStyle.Primary), toggle('menu:act:lookBanner', 'Banner', l.banner, '🖼️'), toggle('menu:act:lookLogo', 'Logga', l.logo, '🛡️')),
+      new ActionRowBuilder().addComponents(btn('menu:act:lookReset', 'Återställ IceBear', '↩️'), btn('menu:act:lookApply', 'Uppdatera panelerna', '🔄', ButtonStyle.Success), back()),
+    ],
+  };
+}
+
+function welcomeView(guild, note = '') {
+  const w = db.guild(guild.id).config.welcome || {};
+  const e = embed(guild)
+    .setTitle('👋 Välkomst')
+    .setDescription([
+      `**Status:** ${w.channel && !w.disabled ? 'på' : 'av'} · **Kanal:** ${ch(w.channel)} · **Startroll:** ${ro(w.role)}`,
+      `**Text:** ${w.text ? `\`${w.text.slice(0, 200).replace(/`/g, "'")}\`` : 'standard'}`,
+      `**Bildkort:** ${w.image === false ? 'av' : 'på'} (profilbild, namn och medlemsnummer)`,
+      note ? `\n${note}` : '',
+    ].join('\n'));
+  return {
+    embeds: [e],
+    components: [
+      chSelect(guild, 'menu:set:welcome.channel', '👋 Kanal för välkomstmeddelanden', w.channel),
+      roleSelect(guild, 'menu:set:welcome.role', '🎟️ Startroll för nya medlemmar', w.role),
+      new ActionRowBuilder().addComponents(btn('menu:act:welcomeText', 'Ändra text', '✏️'), toggle('menu:act:welcomeToggle', 'Välkomst', Boolean(w.channel && !w.disabled), '👋', !w.channel), toggle('menu:act:welcomeImage', 'Bild', w.image !== false, '🖼️'), btn('menu:act:welcomeTest', 'Testa', '🧪', ButtonStyle.Success, !w.channel), back()),
+    ],
+  };
+}
+
+const VIEWS = {
+  main: mainView, duty: dutyView, req: reqView, inact: inactView, lead: leadView, look: lookView, welcome: welcomeView,
+};
+const SECTION_OF = {
+  duty: 'duty', inactivity: 'inact', req: 'req', welcome: 'welcome', managerRoles: 'lead',
+};
+const ARRAY_KEYS = new Set();
+
+// ----- modaler -----
+function modal(id, title, fields) {
+  const m = new ModalBuilder().setCustomId(id).setTitle(title);
+  m.addLabelComponents(...fields.map((f) => {
+    const input = new TextInputBuilder().setCustomId(f.id).setStyle(f.long ? TextInputStyle.Paragraph : TextInputStyle.Short)
+      .setRequired(Boolean(f.required)).setMaxLength(f.max ?? 100);
+    const value = String(f.value ?? '').slice(0, f.max ?? 100);
+    if (value) input.setValue(value);
+    const label = new LabelBuilder().setLabel(f.label).setTextInputComponent(input);
+    if (f.desc) label.setDescription(f.desc);
+    return label;
+  }));
+  return m;
+}
+
+const num = (v, min, max) => {
+  const n = Number(String(v).replace(',', '.').trim());
+  return Number.isFinite(n) && n >= min && n <= max ? n : null;
+};
+
+// ----- händelser -----
+// Ledningen (och alla ovanför den) får ändra inställningarna
+function allowed(interaction) {
+  return isManager(interaction.member, db.guild(interaction.guild.id));
+}
+const NOT_ALLOWED = '⛔ Bara ledningen (eller roller ovanför ledningen) kan ändra inställningarna.';
+
+async function open(interaction) {
+  if (!allowed(interaction)) return interaction.reply({ content: NOT_ALLOWED, flags: EPHEMERAL });
+  const v = mainView(interaction.guild);
+  delete v.attachments;
+  return interaction.reply({ ...v, flags: EPHEMERAL });
+}
+
+async function handleComponent(interaction) {
+  if (!allowed(interaction)) return interaction.reply({ content: NOT_ALLOWED, flags: EPHEMERAL });
+  const { guild } = interaction;
+  const g = db.guild(guild.id);
+  const parts = interaction.customId.split(':');
+
+  if (parts[1] === 'close') return interaction.update({ content: '✅ Stängt.', embeds: [], components: [], attachments: [] });
+  if (parts[1] === 'build') {
+    // Samma som /setup all, utan egna val
+    const none = () => null;
+    return require('./setupall').run(interaction, {
+      getChannel: none, getRole: none, getNumber: none, getBoolean: none, getString: none, getInteger: none,
+    });
+  }
+  if (VIEWS[parts[1]]) return interaction.update(withAttachments(VIEWS[parts[1]](guild)));
+
+  // menu:set:<sökväg>
+  if (parts[1] === 'set') {
+    const key = parts[2];
+    const values = interaction.values ?? [];
+    const notes = [];
+    if (key === 'managerRoles') {
+      // @everyone kan inte vara ledning – då skulle alla kunna ändra allt
+      const safe = values.filter((id) => id !== guild.id && !guild.roles.cache.get(id)?.managed);
+      if (safe.length < values.length) notes.push('⚠️ @everyone och botroller kan inte vara ledning – de hoppades över.');
+      g.config.managerRoles = safe;
+    } else if (ARRAY_KEYS.has(key)) {
+      const [section, field] = key.split('.');
+      g.config[section] = { ...(g.config[section] || {}), [field]: values };
+      for (const id of values) { const p = roleProblem(guild, id); if (p) { notes.push(`⚠️ ${p}`); break; } }
+    } else {
+      const [section, field] = key.split('.');
+      g.config[section] = { ...(g.config[section] || {}) };
+      if (field === 'panelChannel') setPanelChannel(g.config[section], values[0] ?? null);
+      else g.config[section][field] = values[0] ?? null;
+      if (values[0] && interaction.isChannelSelectMenu() && channelProblem(guild, values[0])) {
+        // Försök ge boten behörighet i kanalen direkt
+        await interaction.deferUpdate();
+        await ensureBotAccess(guild, guild.channels.cache.get(values[0]));
+        const p = channelProblem(guild, values[0]);
+        notes.push(p ? `⚠️ ${p}` : '🔧 Boten saknade behörighet i kanalen – det är fixat nu.');
+      }
+      if (values[0] && interaction.isRoleSelectMenu()) { const p = roleProblem(guild, values[0]); if (p) notes.push(`⚠️ ${p}`); }
+      if (section === 'welcome') g.config.welcome.disabled = g.config.welcome.disabled ?? false;
+    }
+    db.save();
+    activity.schedulePanel(guild);
+    const view = SECTION_OF[key.split('.')[0]] ?? 'main';
+    const out = withAttachments(VIEWS[view](guild, notes.join('\n') || '✅ Sparat.'));
+    return interaction.deferred ? interaction.editReply(out) : interaction.update(out);
+  }
+
+  // menu:act:<åtgärd>
+  const act = parts[2];
+  if (act === 'dutyPanel') {
+    const channel = guild.channels.cache.get(activity.cfg(g).panelChannel);
+    if (!channel) return interaction.update(dutyView(guild, '❌ Välj en kanal först.'));
+    await interaction.deferUpdate();
+    const p = await fixChannel(guild, channel);
+    if (p) return interaction.editReply(dutyView(guild, `❌ ${p}`));
+    const err = await activity.postPanel(guild, channel).then(() => null, (e) => e);
+    if (err) return interaction.editReply(dutyView(guild, `❌ Discord svarade inte när panelen skulle läggas upp (${err.message}). Försök igen om en stund.`));
+    return interaction.editReply(dutyView(guild, `✅ Panelen ligger nu i ${channel}.`));
+  }
+  if (act === 'dutyTimes') {
+    const d = activity.cfg(g);
+    return interaction.showModal(modal('menu:modal:dutyTimes', 'Tider för tjänst', [
+      { id: 'check', label: '"Är du kvar?" efter (timmar, 0 = av)', value: d.checkHours, required: true, max: 4 },
+      { id: 'max', label: 'Längsta pass (timmar, 1–24)', value: d.maxHours, required: true, max: 4 },
+    ]));
+  }
+  if (act === 'dutyRemind') {
+    const d = activity.cfg(g);
+    return interaction.showModal(modal('menu:modal:dutyRemind', 'Påminnelse att stämpla ut', [
+      { id: 'every', label: 'Var hur många timmar? (0 = av)', desc: '2 = kl. 00, 02, 04 … · bara när någon är i tjänst', value: d.remindEvery ?? 2, required: true, max: 2 },
+      { id: 'text', label: 'Text (tjänstrollen pingas efter texten)', value: d.remindText || activity.REMIND_TEXT, long: true, required: true, max: 1500 },
+    ]));
+  }
+  if (act === 'dutyRemindNow') {
+    await interaction.deferUpdate();
+    const r = await activity.sendOutReminder(guild, g);
+    return interaction.editReply(dutyView(guild, r.ok ? `✅ Påminnelsen skickades i <#${r.channelId}>.${r.warn ? `\n⚠️ ${r.warn}` : ''}` : `❌ ${r.error}`));
+  }
+  if (act === 'reqHours') {
+    const r = g.config.req || {};
+    return interaction.showModal(modal('menu:modal:reqHours', 'Veckomål', [
+      { id: 'hours', label: 'Personligt mål per vecka (timmar)', desc: '0 = inget personligt mål', value: r.hours ?? 0, required: true, max: 6 },
+      { id: 'team', label: 'Lagmål för hela polisen (timmar)', desc: '0 = inget lagmål', value: r.teamHours ?? 0, required: true, max: 6 },
+      { id: 'days', label: 'Flagga som inaktiv efter (dagar)', value: r.inactiveDays ?? 14, required: true, max: 3 },
+    ]));
+  }
+  if (act === 'reqRemind') {
+    g.config.req = { ...(g.config.req || {}), reminders: !g.config.req?.reminders };
+    db.save();
+    return interaction.update(reqView(guild, g.config.req.reminders ? '🔔 Påminnelser på – de som ligger efter får DM varje fredag 18:00.' : '🔕 Påminnelser av.'));
+  }
+  if (act === 'reqPanel') {
+    const channel = guild.channels.cache.get(g.config.req?.channel);
+    if (!channel) return interaction.update(reqView(guild, '❌ Välj en kanal för veckorapporten först.'));
+    await interaction.deferUpdate();
+    const p = await fixChannel(guild, channel);
+    if (p) return interaction.editReply(reqView(guild, `❌ ${p}`));
+    const err = await require('./report').postPanel(guild, channel).then(() => null, (e) => e);
+    if (err) return interaction.editReply(reqView(guild, `❌ Discord svarade inte när panelen skulle läggas upp (${err.message}). Försök igen om en stund.`));
+    return interaction.editReply(reqView(guild, `✅ Veckorapport-panelen ligger nu i ${channel} och uppdateras var 15:e minut.`));
+  }
+  if (act === 'reqSend') {
+    await interaction.deferUpdate();
+    const r = await require('./report').sendReport(guild, 'vecka');
+    return interaction.editReply(reqView(guild, r.ok ? `✅ Rapporten för veckan hittills skickades i <#${r.channelId}>.${r.error ? `\n⚠️ ${r.error}` : ''}` : `❌ ${r.error}`));
+  }
+  if (act === 'reqPreview') {
+    await interaction.deferReply({ flags: EPHEMERAL });
+    const report = require('./report');
+    return interaction.editReply(await report.buildReport(guild, 'vecka'));
+  }
+  if (act === 'inactPanel') {
+    const channel = guild.channels.cache.get(g.config.inactivity?.panelChannel);
+    if (!channel) return interaction.update(inactView(guild, '❌ Välj en kanal först.'));
+    await interaction.deferUpdate();
+    const p = await fixChannel(guild, channel);
+    if (p) return interaction.editReply(inactView(guild, `❌ ${p}`));
+    const err = await inactivity.postPanel(guild, channel).then(() => null, (e) => e);
+    if (err) return interaction.editReply(inactView(guild, `❌ Discord svarade inte när panelen skulle läggas upp (${err.message}). Försök igen om en stund.`));
+    return interaction.editReply(inactView(guild, `✅ Panelen ligger nu i ${channel}.`));
+  }
+  if (act === 'inactWarn') {
+    const on = g.config.inactivity?.warn === false;
+    g.config.inactivity = { ...(g.config.inactivity || {}), warn: on };
+    if (on) g.watchDay = null; // kolla igen vid nästa tillfälle (efter kl. 12)
+    db.save();
+    return interaction.update(inactView(guild, on
+      ? `🚨 Varningar på. Varje dag kl. 12 får poliser som inte varit i tjänst på ${g.config.req?.inactiveDays || 14} dagar en påminnelse${g.config.req?.role ? '' : '\n⚠️ Välj polisroll under 🎯 Veckomål, annars vet boten inte vilka som är poliser.'}`
+      : '🔕 Varningar av. Du kan fortfarande se listan med **Visa inaktiva** eller `/aktivitet inaktiva`.'));
+  }
+  if (act === 'inactList') {
+    await interaction.deferReply({ flags: EPHEMERAL });
+    return interaction.editReply(await require('./watch').listPayload(guild));
+  }
+  if (act === 'lookEdit') {
+    const l = look.look(guild);
+    return interaction.showModal(modal('menu:modal:look', 'Utseende', [
+      { id: 'name', label: 'Namn som visas i panelerna', value: l.name || guild.name, required: true, max: 60 },
+      { id: 'color', label: 'Färg (hex, t.ex. 5FB8F0)', value: (l.color ?? 0x5fb8f0).toString(16).padStart(6, '0').toUpperCase(), required: true, max: 7 },
+    ]));
+  }
+  if (act === 'lookBanner' || act === 'lookLogo') {
+    const k = act === 'lookBanner' ? 'banner' : 'logo';
+    g.config.look = { ...(g.config.look || {}), [k]: !look.look(guild)[k] };
+    db.save();
+    refreshPanels(guild);
+    return interaction.update(lookView(guild, '✅ Sparat – panelerna uppdateras.'));
+  }
+  if (act === 'lookReset') {
+    look.reset(guild);
+    refreshPanels(guild);
+    return interaction.update(lookView(guild, '↩️ IceBear-standarden är tillbaka – panelerna uppdateras.'));
+  }
+  if (act === 'lookApply') {
+    await interaction.deferUpdate();
+    await refreshPanels(guild);
+    return interaction.editReply(lookView(guild, '✅ Panelerna är uppdaterade med det nya utseendet.'));
+  }
+  if (act === 'welcomeText') {
+    return interaction.showModal(modal('menu:modal:welcome', 'Välkomstmeddelande', [
+      { id: 'text', label: 'Text', desc: '{user} = omnämnande, {namn}, {server}, {antal}', value: g.config.welcome?.text || welcome.DEFAULT_TEXT, long: true, required: true, max: 1500 },
+    ]));
+  }
+  if (act === 'welcomeToggle') {
+    g.config.welcome = { ...(g.config.welcome || {}), disabled: !g.config.welcome?.disabled };
+    db.save();
+    return interaction.update(welcomeView(guild));
+  }
+  if (act === 'welcomeImage') {
+    g.config.welcome = { ...(g.config.welcome || {}), image: g.config.welcome?.image === false };
+    db.save();
+    return interaction.update(welcomeView(guild, g.config.welcome.image ? '🖼️ Bildkortet är på.' : 'Bildkortet är av.'));
+  }
+  if (act === 'welcomeTest') {
+    // Visa bara för dig – inget skickas i kanalen
+    await interaction.deferReply({ flags: EPHEMERAL });
+    const w = await welcome.buildWelcome(interaction.member, g.config.welcome);
+    await interaction.editReply({ ...w, content: `-# Förhandsvisning – så här ser det ut i <#${g.config.welcome?.channel}> när någon går med.\n${w.content ?? ''}`, allowedMentions: { parse: [] } });
+    return null;
+  }
+  return null;
+}
+
+// Ge boten behörighet i kanalen om det går. Returnerar problemet som är kvar (eller null).
+async function fixChannel(guild, channel) {
+  if (channelProblem(guild, channel.id)) await ensureBotAccess(guild, channel);
+  return channelProblem(guild, channel.id);
+}
+
+// Alla paneler ritas om (efter nytt namn, färg, banner eller logga)
+function refreshPanels(guild) {
+  return Promise.all([
+    activity.updatePanel(guild).catch(() => {}),
+    inactivity.updatePanel(guild).catch(() => {}),
+    require('./report').updatePanel(guild).catch(() => {}),
+  ]);
+}
+
+function withAttachments(v) {
+  return { files: [], attachments: [], ...v };
+}
+
+async function handleModal(interaction) {
+  if (!allowed(interaction)) return interaction.reply({ content: NOT_ALLOWED, flags: EPHEMERAL });
+  const { guild } = interaction;
+  const g = db.guild(guild.id);
+  const kind = interaction.customId.split(':')[2];
+  const f = (id) => interaction.fields.getTextInputValue(id);
+  const reply = (view) => (interaction.isFromMessage() ? interaction.update(withAttachments(view)) : interaction.reply({ ...view, flags: EPHEMERAL }));
+
+  if (kind === 'dutyTimes') {
+    const check = num(f('check'), 0, 12); const max = num(f('max'), 1, 24);
+    if (check === null || max === null) return reply(dutyView(guild, '❌ Skriv siffror: "Är du kvar?" 0–12 h och längsta pass 1–24 h.'));
+    g.config.duty = { ...(g.config.duty || {}), checkHours: check, maxHours: max };
+    db.save();
+    return reply(dutyView(guild, '✅ Tiderna är sparade.'));
+  }
+  if (kind === 'dutyRemind') {
+    const raw = num(f('every'), 0, 12);
+    const every = raw === null ? null : Math.round(raw); // hela timmar
+    const text = f('text').trim();
+    if (every === null || !text) return reply(dutyView(guild, '❌ Skriv antal timmar 0–12 och en text.'));
+    g.config.duty = { ...(g.config.duty || {}), remindEvery: every, remindText: text === activity.REMIND_TEXT ? null : text };
+    g.remindSlot = null; // börja räkna från nu
+    db.save();
+    return reply(dutyView(guild, every ? `✅ Påminnelsen kommer ${every === 1 ? 'varje timme' : `var ${every}:e timme`} när någon är i tjänst.` : '🔕 Påminnelsen är avstängd.'));
+  }
+  if (kind === 'reqHours') {
+    const hours = num(f('hours'), 0, 168); const team = num(f('team'), 0, 5000); const days = num(f('days'), 3, 90);
+    if (hours === null || team === null || days === null) return reply(reqView(guild, '❌ Kontrollera siffrorna: mål 0–168 h, lagmål 0–5000 h, dagar 3–90.'));
+    g.config.req = { ...(g.config.req || {}), hours, teamHours: team, inactiveDays: Math.round(days) };
+    db.save();
+    activity.schedulePanel(guild);
+    return reply(reqView(guild, '✅ Veckomålet är sparat.'));
+  }
+  if (kind === 'look') {
+    const color = look.parseColor(f('color'));
+    if (color === null) return reply(lookView(guild, '❌ Färgen ska vara 6 tecken hex, t.ex. `5FB8F0`.'));
+    g.config.look = { ...(g.config.look || {}), name: f('name').trim().slice(0, 60), color };
+    db.save();
+    refreshPanels(guild);
+    return reply(lookView(guild, '✅ Sparat – panelerna uppdateras.'));
+  }
+  if (kind === 'welcome') {
+    const text = f('text').trim();
+    // tom text = standardtexten (ett tomt meddelande går inte att skicka)
+    g.config.welcome = { ...(g.config.welcome || {}), text: text && text !== welcome.DEFAULT_TEXT ? text : null };
+    db.save();
+    return reply(welcomeView(guild, text ? '✅ Texten är sparad.' : '✅ Standardtexten används.'));
+  }
+  return null;
+}
+
+async function handleBuild(interaction) {
+  if (!allowed(interaction)) return interaction.reply({ content: NOT_ALLOWED, flags: EPHEMERAL });
+  const missing = structure.missingPerms(interaction.guild);
+  if (missing.length) return interaction.update({ content: `❌ Boten saknar **${missing.join(', ')}**.`, embeds: [], components: [] });
+  await interaction.update({ content: '⏳ Skapar loggkanaler...', embeds: [], components: [] });
+  try {
+    const text = await structure.run(interaction.guild);
+    return interaction.editReply({ content: text, allowedMentions: { parse: [] } });
+  } catch (err) {
+    console.error('Fel när loggkanaler skapades:', err);
+    return interaction.editReply({ content: `❌ Något gick fel när loggkanalerna skapades: ${err.message}\nKontrollera att boten har **Hantera kanaler** och **Hantera roller**.` });
+  }
+}
+
+module.exports = {
+  open, handleComponent, handleModal, handleBuild, mainView, refreshPanels,
+};

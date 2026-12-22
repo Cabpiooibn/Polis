@@ -1,0 +1,105 @@
+# 🚓 IBRP Polisbot
+
+Discord-bot för polisen: tjänstetid, veckomål, rapporter och inaktivitet. Allt ställs in med **`/inställningar`** (knappar och listor som funkar bra på mobilen). Du behöver aldrig ändra i koden.
+
+## Så funkar den
+
+### Tjänst
+- I **tjänstepanelen** finns **🟢 Gå i tjänst**, **🔴 Gå ur tjänst**, **📊 Min tid**, **🏆 Topplista** och **📈 Statistik**. Panelen är en bild som uppdateras av sig själv och visar vem som är i tjänst, veckans tid mot lagmålet och veckans topp 3.
+- Är en polisroll vald kan bara de med polisrollen (och ledningen) gå i tjänst.
+- Den som går i tjänst får rollen **I Tjänst** och ett privat svar med knapparna Gå ur tjänst, Min tid och Mina pass.
+- Efter 4 h frågar boten i DM om man är kvar. Svarar man inte inom 15 min stämplas man ut och tiden räknas fram till frågan. Har man stängda DM kommer frågan i tjänstekanalen. Ett pass kan vara max 12 h.
+- Var 2:a timme pingas @I Tjänst med en påminnelse att stämpla ut.
+- Lämnar någon servern mitt i ett pass stämplas hen ut direkt.
+
+### Tid och rapporter
+- **Min tid** är ett tjänstekort med veckan mot veckomålet, förra veckan, månaden, totalt, placering, 🔥 svit och de senaste 8 veckorna.
+- **Topplista** för denna vecka, förra veckan och totalt. Den som lämnat servern syns inte.
+- **Veckorapport** måndag 00:05 och **månadsrapport** den 1:a: topp 10, vilka som klarat målet, vilka som varit inaktiva och ⭐ Veckans polis (kan få en egen roll).
+- Veckor räknas måndag–söndag i svensk tid. Ett pass räknas till veckan då det slutar.
+- Valfritt: DM på fredagar kl. 18 till de som ligger efter med veckomålet.
+
+### Inaktivitet
+- I inaktivitetspanelen finns **📝 Anmäl inaktivitet**, **👋 Jag är tillbaka** och **📅 Kalender** (vem som är borta de kommande veckorna).
+- Ledningen godkänner eller nekar i granskningskanalen och ser personens tid de senaste 4 veckorna. Svaret skickas i DM.
+- Rollen **Inaktiv** ges när perioden börjar och tas bort när den slutar. Den som är inaktiv räknas inte som att ha missat veckomålet.
+- Går man i tjänst avslutas inaktiviteten automatiskt.
+- Den som inte varit i tjänst på 14 dagar utan anmälan får en påminnelse i DM, och ledningen får en lista. Boten räknar bara från den dag den lades till, så ingen flaggas direkt.
+
+### För ledningen
+- `/aktivitet lägg-till-pass` lägger in ett pass för någon som glömt stämpla in, t.ex. **igår 18:00–21:30**. Slutar passet efter midnatt skriver du bara sluttiden. Högst 60 dagar bakåt, går att ångra och märks med ✏️.
+- `/aktivitet historik` visar någons pass. Där kan du också lägga till eller ta bort pass.
+- `/aktivitet justera` lägger till eller drar av minuter, `/aktivitet stämpla-ut` stämplar ut någon som glömt.
+- Allt loggas i aktivitetsloggen med vem som gjorde det.
+
+## Kommandon
+
+**Alla:** `/tjänst in`, `ut`, `status`, `min-tid` · `/aktivitet topplista`, `statistik`, `person` · `/inaktivitet anmäl`, `avsluta`, `lista`
+
+**Ledningen:** `/inställningar` · `/setup all`, `visa`, `utseende`, `rensa` · `/aktivitet rapport`, `inaktiva`, `historik`, `lägg-till-pass`, `justera`, `stämpla-ut` · `/uppdatera`
+
+**En sak i taget:** `/setup tjänstekanal`, `inaktivitetskanal`, `granskningskanal`, `rapportkanal`, `aktivitetslogg`, `inaktivitetslogg`, `påminnelsekanal`, `välkomstkanal`, `polisroll`, `ledningsroll`, `tjänstroll`, `inaktivroll`, `veckanspolis` och `veckomål`. Panelerna läggs upp direkt i kanalen du väljer.
+
+Ledningen är ledningsrollerna, alla roller ovanför dem i rollistan, serverägaren och de med *Hantera server*. @everyone kan aldrig vara ledning.
+
+---
+
+# Installation
+
+## 1. Skapa boten
+1. Gå till **discord.com/developers/applications** och tryck **New Application**.
+2. Under **Bot**: tryck **Reset Token** och kopiera tokenen (dela den aldrig). Slå på **Server Members Intent** och spara.
+3. Under **General Information**: kopiera **Application ID**.
+
+## 2. Bjud in boten
+Byt `DITT_ID` mot ditt Application ID och öppna länken:
+
+```
+https://discord.com/oauth2/authorize?client_id=DITT_ID&scope=bot%20applications.commands&permissions=269601936
+```
+
+## 3. Lägg upp boten hos hosten
+1. **Files** › **Upload** › välj zip-filen › **Unarchive**. `index.js`, `package.json` och `src` ska ligga direkt i huvudmappen.
+2. Döp om `.env.example` till `.env`, öppna den och klistra in tokenen efter `=`:
+   ```
+   TOKEN=MTIzNDU2Nzg5...hela-tokenen
+   ```
+   Spara. Inga mellanslag eller citattecken.
+3. **Console** › **Start**. Det ska stå `🚓 Inloggad som ...`.
+
+## 4. Rollordning
+**Serverinställningar › Roller:** dra botens roll ovanför I Tjänst, Inaktiv och Veckans polis.
+
+## 5. Ställ in boten
+Skriv **`/setup all`**. Boten hittar kanaler och roller som redan finns, skapar det som saknas, lägger upp panelerna och visar vad som behöver fixas. Du kan välja själv i kommandot, t.ex. `/setup all polisroll:@Polismyndigheten ledningsroll:@Ledning veckomål:4`.
+
+Vill du hellre ställa in en sak i taget? Använd t.ex. `/setup tjänstekanal kanal:#aktivitet`, `/setup polisroll roll:@Polis` och `/setup granskningskanal kanal:#ledning` (se listan under Kommandon).
+
+Kolla sedan i **`/inställningar`** att inga ⚠️ syns högst upp och att rätt polisroll är vald under 🎯 Veckomål.
+
+## Uppdatera
+Skriv **`uppdatera`** i hostens Console, eller **`/uppdatera`** i Discord. Boten hämtar senaste versionen, byter filer och startar om. `.env` och mappen `data` rörs aldrig. Kommer den inte tillbaka inom en minut, tryck **Start**.
+
+Andra kommandon i konsolen: `version` och `hjälp`.
+
+## Bra att veta
+- All data sparas i `data/db.json`. Ladda ner den ibland som backup.
+- Raderas en panel lägger boten upp en ny. Raderas en kanal varnar `/inställningar`.
+- Boten ger sig själv rätt i sina kanaler så länge den har *Hantera roller*.
+- Strular Discord när boten ger eller tar bort en roll försöker den igen varje minut.
+
+## Felsökning
+
+| Problem | Lösning |
+|---|---|
+| `Ingen token hittades` | Filen ska heta exakt `.env` och innehålla `TOKEN=...` |
+| `An invalid token was provided` | Gör en ny token (Reset Token) och klistra in den igen |
+| `Used disallowed intents` | Slå på **Server Members Intent** under Bot i Developer Portal |
+| Kommandona syns inte | Starta om Discord. Kolla att boten bjöds in med länken i steg 2 |
+| Boten ger inga roller | Dra botens roll ovanför rollerna (steg 4) |
+| Någon kan inte gå i tjänst | Hen saknar polisrollen. Kolla polisrollen under 🎯 Veckomål i `/inställningar` |
+| Bilder syns inte | Boten behöver **Bifoga filer**. Bjud in den igen med länken i steg 2 |
+
+---
+
+Typsnittet Poppins (`assets/fonts`) används under SIL Open Font License, se `assets/fonts/OFL.txt`.
