@@ -16,7 +16,6 @@ const BUTTONS = {
   page: ['duty:me', 'Min sida', '👤', BLUE],
   me: ['duty:me', 'Min tid', '📊', GRAY],
   hist: ['duty:hist', 'Mina pass', '🗂️', GRAY],
-  away: ['inact:mine', 'Inaktivitet', '💤', GRAY],
   top: ['duty:top', 'Topplista', '🏆', GRAY],
   // topplistan
   week: ['lb:vecka', 'Denna vecka', '📅', GRAY],
@@ -79,10 +78,11 @@ const toggle = (id, label, on, emoji, disabled = false) => custom(id, `${label}:
 // ---------- Rader som används på flera ställen ----------
 
 // Under tjänstepanelen
-const dutyPanel = () => [row(button('in'), button('out')), row(button('page'), button('top'), button('away'))];
+const dutyPanel = () => [row(button('in'), button('out')), row(button('page'), button('top'))];
 
 // Flikarna på Min sida. Fliken man är på är blå – ett tryck på den hämtar allt på nytt.
-const TABS = ['me', 'hist', 'away', 'top'];
+// Inaktivitet är inte med här: den har en egen panel och egna sidor.
+const TABS = ['me', 'hist', 'top'];
 const tabs = (current = null) => row(...TABS.map((k) => button(k, { add: 'u', style: k === current ? BLUE : GRAY })));
 
 // Gå i eller ur tjänst (den som gäller just nu) och flikarna

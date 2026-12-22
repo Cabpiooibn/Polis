@@ -116,7 +116,7 @@ async function logInact(guild, color, text) {
   await sendLog(guild, db.guild(guild.id).config.inactivity?.logChannel, embed(guild, color).setDescription(text));
 }
 
-// inPage = formuläret öppnades från Min sida, så svaret hamnar i samma meddelande
+// inPage = formuläret öppnades från Min inaktivitet, så svaret hamnar i samma meddelande
 function formModal(inPage) {
   return new ModalBuilder()
     .setCustomId(inPage ? 'inact:modal:u' : 'inact:modal')
@@ -287,7 +287,7 @@ async function submit(interaction) {
   };
 }
 
-// ---------- Min inaktivitet (fliken på Min sida) ----------
+// ---------- Min inaktivitet (Mina anmälningar i inaktivitetspanelen) ----------
 
 const period = (r) => `${t.prettyDate(r.from)} – ${t.prettyDate(r.to)}`;
 
@@ -316,7 +316,7 @@ function minePayload(guild, userId, note = '') {
   for (const r of pending.slice(0, 2)) items.push(buttons.button('cancel', { add: `${r.id}:u`, label: pending.length > 1 ? `Ta tillbaka #${r.id}` : null }));
   items.push(buttons.button('calendar', { add: 'u' }));
   return {
-    content: note || null, embeds: [e], components: [buttons.row(...items), buttons.tabs('away')], files: [], attachments: [], allowedMentions: { parse: [] },
+    content: note || null, embeds: [e], components: [buttons.row(...items)], files: [], attachments: [], allowedMentions: { parse: [] },
   };
 }
 
@@ -550,7 +550,7 @@ async function handleList(interaction, inPage = false) {
     e.setImage('attachment://inaktivitet.png');
   } catch (err) { console.warn('Kunde inte rita inaktivitetskalendern:', err.message); }
   return interaction.editReply({
-    content: null, embeds: [e], files, attachments: [], components: [buttons.row(buttons.button('apply', { add: 'u' })), buttons.tabs('away')], allowedMentions: { parse: [] },
+    content: null, embeds: [e], files, attachments: [], components: [buttons.row(buttons.button('apply', { add: 'u' }), buttons.button('mine', { add: 'u' }))], allowedMentions: { parse: [] },
   });
 }
 

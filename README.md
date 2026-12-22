@@ -8,9 +8,8 @@ Discord-bot för polisen: tjänstetid, veckomål, rapporter och inaktivitet. All
 | Knapp i tjänstepanelen | Vad den gör |
 |---|---|
 | 🟢 **Gå i tjänst** / 🔴 **Gå ur tjänst** | Stämplar in och ut |
-| 👤 **Min sida** | Din tid, dina pass, din inaktivitet och topplistan. Flikarna byts i samma meddelande. |
+| 👤 **Min sida** | Din tid, dina pass och topplistan. Flikarna byts i samma meddelande. |
 | 🏆 **Topplista** | Denna vecka, förra veckan, totalt och statistik |
-| 💤 **Inaktivitet** | Anmäl att du är borta, ta tillbaka en anmälan, kalendern |
 
 Färgerna betyder samma sak överallt: **grön** = börja eller godkänn, **röd** = sluta eller ta bort, **blå** = fliken du är på. I `/ledning` och `/inställningar` är **blå** det som behöver ses över. Ett dubbeltryck räknas som ett tryck.
 

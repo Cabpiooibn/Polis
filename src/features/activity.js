@@ -420,7 +420,7 @@ async function handleStill(interaction) {
 
 const HOW_TO = [
   'Tryck **Gå i tjänst** när passet börjar och **Gå ur tjänst** när du slutar.',
-  '👤 **Min sida** visar din tid, dina pass och din inaktivitet.',
+  '👤 **Min sida** visar din tid, dina pass och topplistan.',
 ].join('\n');
 
 // Text-panel (används om bilden inte går att rita)
