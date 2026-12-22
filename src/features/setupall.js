@@ -6,7 +6,7 @@ const {
 } = require('discord.js');
 const db = require('../db');
 const {
-  COLORS, EPHEMERAL, embed, roleProblem, managerRoles, setPanelChannel, shrinkEmbeds, trackCreated, ensureBotAccess, fit, leadSummary,
+  COLORS, EPHEMERAL, embed, roleProblem, managerRoles, setPanelChannel, shrinkEmbeds, trackCreated, ensureBotAccess, fit, leadSummary, roleClash,
 } = require('../util');
 const activity = require('./activity');
 const inactivity = require('./inactivity');
@@ -131,7 +131,16 @@ async function ensurePanel(guild, key, channel, mod) {
   return 'upplagd';
 }
 
+// Bara en gång åt gången per server – två tryck på ⚡ Fixa allt skulle annars skapa allt dubbelt
+const running = new Set();
 async function run(interaction, options = interaction.options) {
+  const { guild } = interaction;
+  if (running.has(guild.id)) return interaction.reply({ content: '⏳ Det körs redan – vänta tills det är klart.', flags: EPHEMERAL });
+  running.add(guild.id);
+  try { return await setupAll(interaction, options); } finally { running.delete(guild.id); }
+}
+
+async function setupAll(interaction, options) {
   const { guild } = interaction;
   await interaction.deferReply({ flags: EPHEMERAL });
   await interaction.editReply('⏳ Letar efter kanaler och roller...').catch(() => {});
@@ -173,15 +182,23 @@ async function run(interaction, options = interaction.options) {
     const role = await makeRole(def);
     return role ? { id: role.id, how: 'skapad' } : p;
   };
-  const polis = await roleOf(options.getRole('polisroll'), c.req?.role, ROLES.polis);
-  const dutyRole = await roleOf(options.getRole('tjänstroll'), c.duty?.role, ROLES.duty);
-  const inactRole = await roleOf(options.getRole('inaktivroll'), c.inactivity?.role, ROLES.inact);
-
-  let leadOpt = options.getRole('ledningsroll');
-  if (leadOpt && (leadOpt.id === guild.id || leadOpt.managed || leadOpt.id === polis.id)) { // då skulle alla bli ledning
-    fix.push('@everyone, botroller och polisrollen kan inte vara ledning – välj ledningens egen roll med `ledningsroll:`.');
-    leadOpt = null;
-  }
+  // En vald roll som inte passar (t.ex. @everyone, eller polisrollen som ledning – då skulle alla bli ledning) hoppas över
+  const optRole = (name, use) => {
+    const role = options.getRole(name);
+    const clash = role && roleClash(guild, g, use, role.id);
+    if (clash) fix.push(`\`${name}:\` hoppades över – ${clash}`);
+    return clash ? null : role;
+  };
+  // rollerna sparas direkt en och en, så att nästa val kollas mot det nya
+  const oldDuty = c.duty?.role ?? null;
+  const oldInact = c.inactivity?.role ?? null;
+  const polis = await roleOf(optRole('polisroll', 'req'), c.req?.role, ROLES.polis);
+  c.req = { ...(c.req || {}), role: polis.id ?? null };
+  const dutyRole = await roleOf(optRole('tjänstroll', 'duty'), c.duty?.role, ROLES.duty);
+  c.duty = { ...(c.duty || {}), role: dutyRole.id ?? null };
+  const inactRole = await roleOf(optRole('inaktivroll', 'inactivity'), c.inactivity?.role, ROLES.inact);
+  c.inactivity = { ...(c.inactivity || {}), role: inactRole.id ?? null };
+  const leadOpt = optRole('ledningsroll', 'lead');
   const curLead = managerRoles(g).filter((id) => guild.roles.cache.has(id) && id !== polis.id);
   let lead;
   let leadFound = false;
@@ -252,7 +269,7 @@ async function run(interaction, options = interaction.options) {
     if (p.id) {
       // Se till att boten kan skriva i kanalen; går det inte och kanalen inte är vald i kommandot görs en ny
       const existing = guild.channels.cache.get(p.id);
-      const missing = await ensureBotAccess(guild, existing);
+      const missing = await ensureBotAccess(guild, existing, { force: true });
       if (!missing.length || p.how === 'vald' || !def.name || !canChannels || !canRoles) return p;
       fix.push(`Boten kan inte skriva i ${existing} (saknar ${missing.join(', ')}), så en ny #${def.name} skapades i stället.`);
     } else if (!def.name || !canChannels || !canRoles) return p;
@@ -286,7 +303,7 @@ async function run(interaction, options = interaction.options) {
   const reportCh = await channelOf(options.getChannel('rapportkanal'), c.req?.channel, 'report');
   const reminderCh = await channelOf(null, c.req?.reminderChannel, 'reminder');
   const welcomeCh = pick(options.getChannel('välkomstkanal'), c.welcome?.channel, () => findChannel(guild, CHANNELS.welcome.find));
-  if (welcomeCh.id) await ensureBotAccess(guild, guild.channels.cache.get(welcomeCh.id));
+  if (welcomeCh.id) await ensureBotAccess(guild, guild.channels.cache.get(welcomeCh.id), { force: true });
 
   // ---- 5. spara ----
   const hours = options.getNumber('veckomål');
@@ -319,6 +336,9 @@ async function run(interaction, options = interaction.options) {
     c.welcome = { ...(c.welcome || {}), channel: welcomeCh.id, disabled: off };
   }
   db.save();
+  // Byttes en roll? De som är i tjänst eller inaktiva just nu får den nya (i bakgrunden, det kan vara många)
+  activity.moveRole(guild, 'duty', oldDuty).then(() => activity.moveRole(guild, 'inactivity', oldInact))
+    .catch((err) => console.warn(`[${guild.name}] Rollbytet: ${err.message}`));
 
   // ---- 6. kontroller ----
   const used = [['tjänstepanelen', dutyCh], ['inaktivitetspanelen', inactCh], ['ansökningar', review], ['veckorapporten', reportCh], ['påminnelser', reminderCh], ['välkomst', welcomeCh]];

@@ -69,9 +69,15 @@ function weekRange(date = new Date()) {
   return { from: monday, to: addDays(monday, 6) };
 }
 
-// Tolkar "2026-12-24", "24/12/2026", "24-12-2026", "24.12.2026" och "24/12" (i år)
+const MONTHS = ['jan', 'feb', 'mar', 'apr', 'maj', 'jun', 'jul', 'aug', 'sep', 'okt', 'nov', 'dec'];
+
+// Tolkar "2026-12-24", "20261224", "24/12/2026", "24-12-2026", "24.12.2026", "24/12" och "24 dec" (i år)
 function parseDate(input, date = new Date()) {
-  const s = String(input || '').trim().toLowerCase();
+  let s = String(input || '').trim().toLowerCase();
+  const word = s.match(/^(\d{1,2})[.:e]?\s*([a-zåäö]{3,9})\.?$/); // "24 dec", "24 december"
+  if (word && MONTHS.includes(word[2].slice(0, 3))) s = `${word[1]}/${MONTHS.indexOf(word[2].slice(0, 3)) + 1}`;
+  const flat = s.match(/^(20\d{2})(\d{2})(\d{2})$/); // "20261224"
+  if (flat) s = `${flat[1]}-${flat[2]}-${flat[3]}`;
   if (['idag', 'i dag', 'today'].includes(s)) return todayStr(date);
   if (['igår', 'i går', 'igar', 'yesterday'].includes(s)) return addDays(todayStr(date), -1);
   if (['imorgon', 'i morgon', 'tomorrow'].includes(s)) return addDays(todayStr(date), 1);
@@ -104,7 +110,6 @@ function formatDuration(ms) {
 }
 
 // "2026-12-24" -> "24 dec 2026"
-const MONTHS = ['jan', 'feb', 'mar', 'apr', 'maj', 'jun', 'jul', 'aug', 'sep', 'okt', 'nov', 'dec'];
 function prettyDate(dateStr) {
   const [y, m, d] = dateStr.split('-').map(Number);
   return `${d} ${MONTHS[m - 1]} ${y}`;

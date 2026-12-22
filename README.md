@@ -40,7 +40,7 @@ Discord-bot för polisen: tjänstetid, veckomål, rapporter och inaktivitet. All
 
 **En sak i taget:** `/setup tjänstekanal`, `inaktivitetskanal`, `granskningskanal`, `rapportkanal`, `aktivitetslogg`, `inaktivitetslogg`, `påminnelsekanal`, `välkomstkanal`, `polisroll`, `ledningsroll`, `tjänstroll`, `inaktivroll` och `veckomål`. Panelerna läggs upp direkt i kanalen du väljer.
 
-Ledningen är ledningsrollerna, alla roller ovanför dem i rollistan, serverägaren och de med *Hantera server*. @everyone kan aldrig vara ledning.
+Ledningen är ledningsrollerna, alla roller ovanför dem i rollistan, serverägaren och de med *Hantera server*. @everyone kan aldrig vara ledning. Polisrollen, startrollen, I Tjänst och Inaktiv gör aldrig någon till ledning, även om de ligger högt upp i listan.
 
 ---
 
@@ -83,10 +83,10 @@ Skriv **`uppdatera`** i hostens Console, eller **`/uppdatera`** i Discord. Boten
 Andra kommandon i konsolen: `version` och `hjälp`.
 
 ## Bra att veta
-- All data sparas i `data/db.json`. Ladda ner den ibland som backup.
+- All data sparas i `data/db.json`. Boten sparar en kopia om dagen i `data/kopior` (de 7 senaste) och använder den om filen skulle bli trasig.
 - Raderas en panel lägger boten upp en ny. Raderas en kanal varnar `/inställningar`.
 - Boten ger sig själv rätt i sina kanaler så länge den har *Hantera roller*.
-- Strular Discord när boten ger eller tar bort en roll försöker den igen varje minut.
+- Strular Discord när boten ger eller tar bort en roll försöker den igen varje minut. Går en rapport inte att skicka försöker den igen var 5:e minut.
 
 ## Felsökning
 

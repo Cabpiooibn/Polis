@@ -34,6 +34,10 @@ function managerRoles(g) {
   return c.managerRole ? [c.managerRole] : [];
 }
 
+// Roller som boten delar ut eller som alla poliser har. Ligger de högt upp i rollistan (t.ex. I Tjänst överst så att den
+// syns bra) ska de ändå aldrig göra någon till ledning.
+const everydayRoles = (g) => [g?.config?.duty?.role, g?.config?.inactivity?.role, g?.config?.req?.role, g?.config?.welcome?.role].filter(Boolean);
+
 // Ledning = serverägaren, "Hantera server", en ledningsroll – eller en roll som ligger ovanför ledningen i rollistan
 function isManager(member, g) {
   if (!member) return false;
@@ -49,7 +53,8 @@ function isManager(member, g) {
   const leadPositions = ids.map((id) => roleCache.get(id)?.position).filter((p) => typeof p === 'number');
   if (!leadPositions.length) return false;
   const lowestLead = Math.min(...leadPositions);
-  const own = [...cache.values()].filter((r) => r && !r.managed && r.id !== member.guild.id).map((r) => r.position);
+  const skip = everydayRoles(g);
+  const own = [...cache.values()].filter((r) => r && !r.managed && r.id !== member.guild.id && !skip.includes(r.id)).map((r) => r.position);
   return own.length > 0 && Math.max(...own) > lowestLead;
 }
 
@@ -59,8 +64,9 @@ function rolesAboveLead(guild, g) {
   const pos = ids.map((id) => guild.roles.cache.get(id)?.position).filter((p) => typeof p === 'number');
   if (!pos.length) return [];
   const lowest = Math.min(...pos);
+  const skip = everydayRoles(g);
   return [...guild.roles.cache.values()]
-    .filter((r) => r.position > lowest && !r.managed && r.id !== guild.id && !ids.includes(r.id))
+    .filter((r) => r.position > lowest && !r.managed && r.id !== guild.id && !ids.includes(r.id) && !skip.includes(r.id))
     .sort((a, b) => b.position - a.position);
 }
 
@@ -119,15 +125,15 @@ function channelMissing(guild, channel) {
 }
 
 // Ge boten det den behöver i kanalen (om den får ändra kanalens behörigheter). Returnerar det som fortfarande saknas.
-// Misslyckas det försöker boten inte igen i samma kanal förrän efter 30 min.
+// Misslyckas det försöker boten inte igen i samma kanal förrän efter 30 min (force: ledningen försöker själv – prova direkt).
 const accessFailed = new Map();
-async function ensureBotAccess(guild, channel) {
+async function ensureBotAccess(guild, channel, { force = false } = {}) {
   if (!channel) return ['kanalen finns inte'];
   let missing = channelMissing(guild, channel);
   if (!missing.length) return missing;
   const me = guild.members.me;
   if (!me?.permissions.has(PermissionFlagsBits.ManageRoles) && !me?.permissions.has(PermissionFlagsBits.Administrator)) return missing;
-  if (Date.now() - (accessFailed.get(channel.id) || 0) < 30 * 60000) return missing;
+  if (!force && Date.now() - (accessFailed.get(channel.id) || 0) < 30 * 60000) return missing;
   try {
     await channel.permissionOverwrites.edit(me.id, {
       ViewChannel: true, SendMessages: true, EmbedLinks: true, AttachFiles: true, ReadMessageHistory: true,
@@ -178,24 +184,78 @@ function roleProblem(guild, roleId) {
   return null;
 }
 
-async function addRole(member, roleId, reason) {
-  if (!roleId || !member || member.roles.cache.has(roleId)) return true;
-  try { await member.roles.add(roleId, reason); return true; } catch (err) {
-    console.warn(`Kunde inte ge roll ${roleId} till ${member.user.tag}: ${err.message}`);
-    return false;
-  }
+// Kör en sak i taget per nyckel, i den ordning de kom (dubbeltryck på mobilen ska inte göra saker två gånger samtidigt)
+const chains = new Map();
+function inOrder(key, fn) {
+  const p = (chains.get(key) ?? Promise.resolve()).catch(() => {}).then(fn);
+  chains.set(key, p);
+  const done = () => { if (chains.get(key) === p) chains.delete(key); };
+  p.then(done, done);
+  return p;
 }
 
-async function removeRole(member, roleId, reason) {
-  if (!roleId || !member || !member.roles.cache.has(roleId)) return true;
-  try { await member.roles.remove(roleId, reason); return true; } catch (err) {
-    console.warn(`Kunde inte ta bort roll ${roleId} från ${member.user.tag}: ${err.message}`);
-    return false;
+// Discord berättar om en rolländring först en stund efteråt. Kom därför ihåg vad boten själv nyss gjorde –
+// annars tror den att rollen saknas (eller finns) när någon går i och ur tjänst direkt efter varandra.
+const lastRole = new Map(); // server:person:roll → { has, at }
+async function changeRole(member, roleId, want, reason) {
+  if (!roleId || !member) return true;
+  const key = `${member.guild?.id}:${member.id}:${roleId}`;
+  return inOrder(`roll:${key}`, async () => {
+    const last = lastRole.get(key);
+    const unsure = last && last.has !== want && Date.now() - last.at < 120000;
+    if (member.roles.cache.has(roleId) === want && !unsure) return true;
+    let ok = true;
+    try { await (want ? member.roles.add(roleId, reason) : member.roles.remove(roleId, reason)); } catch (err) {
+      console.warn(`Kunde inte ${want ? 'ge' : 'ta bort'} roll ${roleId} ${want ? 'till' : 'från'} ${member.user.tag}: ${err.message}`);
+      ok = false;
+    }
+    lastRole.delete(key);
+    lastRole.set(key, { has: want, at: Date.now() });
+    if (lastRole.size > 1000) lastRole.delete(lastRole.keys().next().value);
+    return ok;
+  });
+}
+const addRole = (member, roleId, reason) => changeRole(member, roleId, true, reason);
+const removeRole = (member, roleId, reason) => changeRole(member, roleId, false, reason);
+
+/**
+ * Går rollen att använda till det här? Returnerar varför inte, annars null.
+ * use: 'duty' (I Tjänst), 'inactivity' (Inaktiv), 'req' (polisroll), 'lead' (ledning), 'welcome' (startroll)
+ */
+function roleClash(guild, g, use, roleId) {
+  const role = guild.roles.cache.get(roleId);
+  if (!role) return null;
+  if (role.id === guild.id) return '@everyone går inte att välja här. Välj en riktig roll.';
+  if (role.managed) return `${role} styrs av en annan bot eller integration och går inte att använda.`;
+  const c = g.config;
+  const lead = managerRoles(g).includes(roleId);
+  const police = c.req?.role === roleId;
+  const given = [['duty', 'tjänstrollen'], ['inactivity', 'inaktiv-rollen']].find(([k]) => k !== use && c[k]?.role === roleId)?.[1];
+  if (use === 'duty' || use === 'inactivity') {
+    const lose = use === 'duty' ? 'går ur tjänst' : 'kommer tillbaka';
+    if (police) return `${role} är polisrollen – då skulle folk bli av med den när de ${lose}. Välj en egen roll.`;
+    if (lead) return `${role} är en ledningsroll – då skulle vem som helst bli ledning en stund. Välj en egen roll.`;
+    if (c.welcome?.role === roleId) return `${role} är startrollen – då skulle folk bli av med den när de ${lose}. Välj en egen roll.`;
+    if (given) return `${role} används redan som ${given}. Välj en egen roll.`;
   }
+  if (use === 'req') {
+    if (lead) return `${role} är en ledningsroll – då skulle alla poliser bli ledning. Välj rollen som alla poliser har, eller byt ledningsroll först.`;
+    if (given) return `${role} används som ${given}. Välj rollen som alla poliser har.`;
+  }
+  if (use === 'lead') {
+    if (police) return `${role} är polisrollen – då skulle alla poliser bli ledning. Välj ledningens egen roll.`;
+    if (given) return `${role} används som ${given} – då skulle alla som får den bli ledning. Välj ledningens egen roll.`;
+    if (c.welcome?.role === roleId) return `${role} är startrollen – då skulle alla nya medlemmar bli ledning. Välj ledningens egen roll.`;
+  }
+  if (use === 'welcome') {
+    if (lead || rolesAboveLead(guild, g).some((r) => r.id === roleId)) return `${role} räknas som ledning – då skulle alla nya medlemmar bli ledning. Välj en annan roll.`;
+    if (given) return `${role} används som ${given}. Välj en annan roll.`;
+  }
+  return null;
 }
 
 // Gick det inte att ge eller ta bort en roll (t.ex. Discord strulade en stund)? Spara det och försök igen varje minut.
-// kind: 'duty' (I Tjänst) eller 'inact' (Inaktiv) – så att det bara görs om det fortfarande stämmer.
+// kind: 'duty' (I Tjänst), 'inact' (Inaktiv) eller 'gammal' (roll som bytts ut) – så att det bara görs om det fortfarande stämmer.
 function queueRole(g, userId, roleId, want, kind) {
   if (!roleId) return;
   g.roleRetry = (g.roleRetry || []).filter((x) => !(x.userId === userId && x.roleId === roleId));
@@ -207,12 +267,20 @@ async function fetchMember(guild, userId) {
   try { return guild.members.cache.get(userId) ?? (await guild.members.fetch(userId)); } catch { return null; }
 }
 
-// Hela medlemslistan – högst var 10:e minut per server (Discord begränsar det, och boten får ändringar löpande ändå)
-const membersFetchedAt = new Map();
+// Hela medlemslistan – högst var 10:e minut per server (Discord begränsar det, och boten får ändringar löpande ändå).
+// Returnerar true om listan är komplett.
+const membersFetched = new Map(); // server → { at, job, failed }
 async function fetchAllMembers(guild) {
-  if (Date.now() - (membersFetchedAt.get(guild.id) || 0) < 600000) return;
-  membersFetchedAt.set(guild.id, Date.now());
-  try { await guild.members.fetch({ time: 30000 }); } catch (err) { console.warn(`[${guild.name}] Kunde inte hämta alla medlemmar (använder de kända): ${err.message}`); }
+  const last = membersFetched.get(guild.id);
+  if (last && Date.now() - last.at < (last.failed ? 60000 : 600000)) return last.job; // hämtas den just nu väntar alla på samma hämtning
+  const entry = { at: Date.now(), failed: false };
+  entry.job = Promise.resolve().then(() => guild.members.fetch({ time: 30000 })).then(() => true, (err) => {
+    console.warn(`[${guild.name}] Kunde inte hämta alla medlemmar (använder de kända): ${err.message}`);
+    entry.failed = true;
+    return false;
+  });
+  membersFetched.set(guild.id, entry);
+  return entry.job;
 }
 
 // ▰▰▰▱▱▱ 50 %
@@ -283,10 +351,14 @@ function shrinkEmbeds(embeds, max = 5800) {
     }
     if (!best || best.len < 40) break;
     const lines = best.obj[best.key].split('\n');
+    // är listan redan kortad ska de som togs bort då räknas med ("…och 52 till", inte "…och 4 till")
+    const cut = lines.at(-1).match(/^…och (\d+) till$/);
+    if (cut) lines.pop();
+    const hidden = cut ? Number(cut[1]) : 0;
     const keep = Math.max(1, Math.floor(lines.length * 0.7));
-    best.obj[best.key] = keep < lines.length
-      ? `${lines.slice(0, keep).join('\n')}\n…och ${lines.length - keep} till`
-      : `${best.obj[best.key].slice(0, Math.floor(best.len * 0.7))}…`;
+    if (keep < lines.length) best.obj[best.key] = `${lines.slice(0, keep).join('\n')}\n…och ${lines.length - keep + hidden} till`;
+    else if (hidden && lines[0]?.length < 200) best.obj[best.key] = `…och ${lines.length + hidden} till`;
+    else best.obj[best.key] = `${best.obj[best.key].slice(0, Math.floor(best.len * 0.7))}…`;
   }
   return embeds;
 }
@@ -305,7 +377,7 @@ async function dm(user, payload) {
 }
 
 module.exports = {
-  quickButtons, channelMissing, ensureBotAccess, sendFirst,
+  quickButtons, channelMissing, ensureBotAccess, sendFirst, inOrder, roleClash,
   COLORS, EPHEMERAL, embed, isManager, managerRoles, brandName, brandColor, fetchTextChannel, send, roleProblem,
   addRole, removeRole, queueRole, fetchMember, fetchAllMembers, dm, rolesAboveLead, leadSummary, bar, fit, setPanelChannel, removeOldPanels, embedsLength, shrinkEmbeds, trackCreated,
 };

@@ -134,7 +134,7 @@ async function tick(client) {
   const today = t.todayStr();
   for (const guildId of db.allGuildIds()) {
     const guild = client.guilds.cache.get(guildId);
-    if (!guild) continue;
+    if (!guild || guild.available === false) continue; // inte med längre, eller Discord har problem med servern
     const g = db.guild(guildId);
     watchSince(g);
     if (g.watchDay === today) continue;

@@ -76,6 +76,7 @@ async function addPass(guild, by, user, dateIn, fromIn, toIn, reasonIn) {
   if (clash) return { ok: false, text: `❌ ${clash}` };
   const reason = String(reasonIn || '').trim().slice(0, 200) || null;
   activity.record(g, user.id, p.ms, p.start, p.end, { added: true, by: by.id });
+  if (guild.members.cache.has(user.id)) delete g.stats[user.id].left;
   db.save();
   activity.schedulePanel(guild);
   const week = g.stats[user.id].weeks[t.weekKey(new Date(p.end))]?.ms || 0;

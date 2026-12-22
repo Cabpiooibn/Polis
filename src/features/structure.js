@@ -4,7 +4,7 @@ const {
 } = require('discord.js');
 const db = require('../db');
 const {
-  embed, COLORS, managerRoles, trackCreated,
+  embed, COLORS, managerRoles, trackCreated, inOrder,
 } = require('../util');
 
 const CATEGORY = 'Loggar';
@@ -58,7 +58,8 @@ function previewPayload(guild) {
 }
 
 // Skapar de loggkanaler som saknas och kopplar dem. Returnerar en rad per logg.
-async function ensureLogs(guild) {
+const ensureLogs = (guild) => inOrder(`loggar:${guild.id}`, () => doEnsureLogs(guild)); // en åt gången – inga dubbletter
+async function doEnsureLogs(guild) {
   const g = db.guild(guild.id);
   const me = guild.members.me;
   const leaders = managerRoles(g).filter((id) => guild.roles.cache.has(id));

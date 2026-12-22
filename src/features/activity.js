@@ -9,7 +9,7 @@ const db = require('../db');
 const t = require('../time');
 const {
   COLORS, EPHEMERAL, embed, send, addRole, removeRole, fetchMember, isManager, bar, fit, fetchTextChannel, removeOldPanels,
-  roleProblem, trackCreated, sendFirst, ensureBotAccess, quickButtons, queueRole,
+  roleProblem, trackCreated, sendFirst, ensureBotAccess, quickButtons, queueRole, inOrder, fetchAllMembers,
 } = require('../util');
 
 const DEFAULTS = { checkHours: 4, maxHours: 12, remindEvery: 2 };
@@ -55,7 +55,6 @@ function record(g, id, ms, start, end, extra = null) {
   const keepFrom = Date.now() - 61 * 86400000;
   s.history = s.history.filter((p, i) => i < 25 || p.end >= keepFrom).slice(0, 150);
   s.lastOut = Math.max(s.lastOut || 0, end);
-  delete s.left; // har ett pass här – alltså med i servern
   addDay(s, t.todayStr(new Date(end)), ms);
   pruneWeeks(s);
 }
@@ -249,6 +248,7 @@ async function clockIn(guild, member, { fast = false } = {}) {
   }
   const now = Date.now();
   g.duty[member.id] = { start: now, confirmedAt: now, check: null };
+  if (g.stats[member.id]?.left) delete g.stats[member.id].left; // tillbaka i servern
   db.save();
   const text = [
     '🟢 Du är nu **i tjänst**. Lycka till på passet!',
@@ -258,7 +258,7 @@ async function clockIn(guild, member, { fast = false } = {}) {
     const roleId = await ensureDutyRole(guild, g);
     let roleWarn = null;
     if (!roleId) roleWarn = 'Det finns ingen tjänstroll och boten får inte skapa en (den saknar **Hantera roller**).';
-    else if (!(await addRole(member, roleId, 'Gick i tjänst'))) {
+    else if (g.duty[member.id] && !(await addRole(member, roleId, 'Gick i tjänst'))) {
       const problem = roleProblem(guild, roleId);
       if (problem) roleWarn = problem;
       else queueRole(g, member.id, roleId, true, 'duty'); // tillfälligt fel hos Discord – boten försöker igen om en minut
@@ -299,6 +299,7 @@ async function clockOut(guild, userId, {
     end = Math.min(end, d.start + (d.pausedMs || 0) + cap);
   }
   record(g, userId, ms, d.start, end);
+  if (reason === 'left') g.stats[userId].left = Date.now(); // syns inte längre i topplistor och rapporter
   delete g.duty[userId];
   db.save();
 
@@ -313,7 +314,8 @@ async function clockOut(guild, userId, {
     schedulePanel(guild);
     const member = await fetchMember(guild, userId);
     // gick det inte att hämta personen eller ta bort rollen (Discord strular) försöker boten igen om en minut
-    if (!member || !(await removeRole(member, cfg(g).role, 'Gick ur tjänst'))) queueRole(g, userId, cfg(g).role, false, 'duty');
+    // (har hen redan gått i tjänst igen ska rollen vara kvar)
+    if (!g.duty[userId] && reason !== 'left' && (!member || !(await removeRole(member, cfg(g).role, 'Gick ur tjänst')))) queueRole(g, userId, cfg(g).role, false, 'duty');
     if (d.check) await closeCheck(guild, d.check, reason === 'check' ? '⏱️ Du svarade inte, så du stämplades ut automatiskt.' : '🔴 Du är utstämplad.');
     let line = `🔴 <@${userId}> gick **ur tjänst** · pass **${t.formatDuration(ms)}** · veckan ${t.formatDuration(week)}`;
     if (reason) line = `⏱️ <@${userId}> stämplades ut automatiskt (${OUT_REASONS[reason]}) · pass **${t.formatDuration(ms)}**`;
@@ -532,7 +534,9 @@ async function panelPayload(guild) {
   }
 }
 
-async function postPanel(guild, channel) {
+// En åt gången – två tryck på Lägg upp panelen ska inte ge två paneler
+const postPanel = (guild, channel) => inOrder(`panel:duty:${guild.id}`, () => doPostPanel(guild, channel));
+async function doPostPanel(guild, channel) {
   const g = db.guild(guild.id);
   await removeOldPanels(guild, g.config.duty);
   await ensureBotAccess(guild, channel);
@@ -570,7 +574,8 @@ async function doUpdatePanel(guild) {
     const msg = await ch.messages.fetch(panelMessageId);
     await msg.edit(payload);
   } catch (err) {
-    if (err.code === 10008) { // panelen raderad – lägg upp en ny
+    if (err.code === 10008) { // panelen raderad – lägg upp en ny (om ingen ny redan lagts upp under tiden)
+      if (g.config.duty?.panelMessageId !== panelMessageId) return;
       try { await postPanel(guild, ch); } catch { /* ignorera */ }
     } else if (Date.now() - (panelWarned.get(guild.id) || 0) > 3600000) {
       panelWarned.set(guild.id, Date.now());
@@ -827,12 +832,12 @@ async function tick(client) {
   panelTick++;
   for (const guildId of db.allGuildIds()) {
     const guild = client.guilds.cache.get(guildId);
-    if (!guild) continue;
+    if (!guild || guild.available === false) continue; // inte med längre, eller Discord har problem med servern
     const g = db.guild(guildId);
     const c = cfg(g);
     for (const [userId, d] of Object.entries(g.duty)) {
       // ett fel för en person (t.ex. Discord strular) ska inte stoppa kollen av de andra
-      try { await tickDuty(guild, g, c, userId, d, now); } catch (err) { console.warn(`[${guild.name}] Tjänstekollen för ${userId}: ${err.message}`); }
+      try { await tickDuty(guild, g, c, userId, d, now); await giveMissingRole(guild, g, userId, d, now); } catch (err) { console.warn(`[${guild.name}] Tjänstekollen för ${userId}: ${err.message}`); }
     }
     await retryRoles(guild, g).catch((err) => console.warn(`[${guild.name}] Roller: ${err.message}`));
     await remindTick(guild, g).catch((err) => console.warn(`[${guild.name}] Påminnelsen att stämpla ut: ${err.message}`));
@@ -845,23 +850,90 @@ async function tick(client) {
 // Ger upp efter 120 försök (två timmar när boten är igång) – räknas i försök, inte tid, så att en avstängd bot inte gör att det glöms.
 async function retryRoles(guild, g) {
   if (!g.roleRetry?.length) return;
-  const today = t.todayStr();
-  const keep = [];
-  for (const x of g.roleRetry) {
-    if (x.kind === 'mvp') continue; // Veckans polis finns inte längre
-    const shouldHave = x.kind === 'duty' ? Boolean(g.duty[x.userId]) : lazyInactivity().inactiveDuring(g, x.userId, today, today, true);
-    if (shouldHave !== x.want || !guild.roles.cache.has(x.roleId)) continue; // inte aktuellt längre
-    x.tries = (x.tries || 0) + 1;
-    if (x.tries > 120) { console.warn(`[${guild.name}] Gav upp att ${x.want ? 'ge' : 'ta bort'} rollen ${x.roleId} för ${x.userId}.`); continue; }
-    const member = guild.members.cache.get(x.userId) ?? await guild.members.fetch(x.userId).catch((err) => (err.code === 10007 ? 'gone' : null));
-    if (member === 'gone') continue; // har lämnat servern
-    if (!member) { keep.push(x); continue; } // Discord svarade inte – försök igen nästa minut
-    const ok = x.want ? await addRole(member, x.roleId, 'Försöker igen') : await removeRole(member, x.roleId, 'Försöker igen');
-    if (!ok) keep.push(x);
+  for (const x of [...g.roleRetry]) {
+    if (!g.roleRetry.includes(x)) continue; // ersatt av något nyare under tiden
+    // bara den som är klar tas bort – andra kan ha köats medan boten väntade på Discord
+    if (await retryRole(guild, g, x)) g.roleRetry = g.roleRetry.filter((y) => y !== x);
   }
-  g.roleRetry = keep;
   db.save();
 }
+
+// Returnerar true när raden är klar (lyckades, inte aktuell längre eller gav upp)
+async function retryRole(guild, g, x) {
+  const today = t.todayStr();
+  if (!guild.roles.cache.has(x.roleId)) return true;
+  if (x.kind === 'gammal') { // en roll som bytts ut ska bort – om den inte valts igen
+    if ([g.config.duty?.role, g.config.inactivity?.role].includes(x.roleId)) return true;
+  } else if (x.kind === 'duty' || x.kind === 'inact') {
+    const shouldHave = x.kind === 'duty' ? Boolean(g.duty[x.userId]) : lazyInactivity().inactiveDuring(g, x.userId, today, today, true);
+    if (shouldHave !== x.want) return true;
+  } else return true; // Veckans polis finns inte längre
+  x.tries = (x.tries || 0) + 1;
+  if (x.tries > 120) { console.warn(`[${guild.name}] Gav upp att ${x.want ? 'ge' : 'ta bort'} rollen ${x.roleId} för ${x.userId}.`); return true; }
+  const member = guild.members.cache.get(x.userId) ?? await guild.members.fetch(x.userId).catch((err) => (err.code === 10007 ? 'gone' : null));
+  if (member === 'gone') return true; // har lämnat servern
+  if (!member) return false; // Discord svarade inte – försök igen nästa minut
+  return x.want ? addRole(member, x.roleId, 'Försöker igen') : removeRole(member, x.roleId, 'Försöker igen');
+}
+
+// I tjänst men utan tjänstrollen (t.ex. låg botens roll för lågt när hen stämplade in)? Ge den så fort det går – högst 5 försök per pass.
+async function giveMissingRole(guild, g, userId, d, now) {
+  const roleId = cfg(g).role;
+  if (g.duty[userId] !== d || !roleId || now - d.start < 120000 || (d.roleTries || 0) >= 5) return;
+  if (g.roleRetry?.some((x) => x.userId === userId && x.roleId === roleId) || roleProblem(guild, roleId)) return;
+  const member = await fetchMember(guild, userId);
+  if (!member || member.roles.cache.has(roleId)) return;
+  d.roleTries = (d.roleTries || 0) + 1;
+  await addRole(member, roleId, 'Är i tjänst');
+  db.save();
+}
+
+// Byttes tjänstrollen eller inaktiv-rollen? De som ska ha den just nu får den nya och blir av med den gamla.
+// Ett byte i taget – byter man två gånger snabbt ska alla ändå hamna på den sista rollen.
+const moveRole = (guild, use, oldId) => inOrder(`rollbyte:${guild.id}`, () => doMoveRole(guild, use, oldId));
+async function doMoveRole(guild, use, oldId) {
+  const g = db.guild(guild.id);
+  const newId = g.config[use]?.role ?? null;
+  if (oldId === newId) return;
+  const kind = use === 'duty' ? 'duty' : 'inact';
+  const today = t.todayStr();
+  const recs = Object.values(g.inactivity).filter((r) => r.status === 'approved' && r.from <= today && r.to >= today);
+  const ids = use === 'duty' ? Object.keys(g.duty) : [...new Set(recs.map((r) => r.userId))];
+  const c = g.config;
+  // den gamla rollen rörs inte om den används till något annat (t.ex. polisrollen valdes av misstag)
+  const other = [c.req?.role, c.welcome?.role, c.duty?.role, c.inactivity?.role, ...(c.managerRoles || [])];
+  const takeOld = oldId && guild.roles.cache.has(oldId) && !other.includes(oldId);
+  const giveNew = newId && !roleProblem(guild, newId);
+  for (const userId of ids) {
+    const member = await fetchMember(guild, userId);
+    if (giveNew) {
+      const ok = member && await addRole(member, newId, 'Rollen byttes');
+      if (!ok) queueRole(g, userId, newId, true, kind);
+    }
+    if (use === 'inactivity') for (const r of recs) if (r.userId === userId) r.roleGiven = Boolean(giveNew);
+    if (takeOld && (!member || !(await removeRole(member, oldId, 'Rollen byttes')))) queueRole(g, userId, oldId, false, 'gammal');
+  }
+  db.save();
+}
+
+// Vid start: vilka har lämnat (eller kommit tillbaka) medan boten var avstängd? Returnerar false om det inte gick att ta reda på än.
+async function syncLeft(guild) {
+  const g = db.guild(guild.id);
+  const ids = new Set([...Object.keys(g.stats), ...Object.keys(g.duty)]);
+  if (!ids.size) return true;
+  // är listan inte komplett rörs inget
+  if (!(await fetchAllMembers(guild)) || guild.members.cache.size < guild.memberCount * 0.95) return false;
+  for (const id of ids) {
+    if (guild.members.cache.has(id)) { if (g.stats[id]) delete g.stats[id].left; continue; }
+    if (g.duty[id]) await clockOut(guild, id, { reason: 'left' });
+    else g.stats[id].left ??= Date.now();
+  }
+  db.save();
+  return true;
+}
+
+let onlineSince = 0;
+const setOnlineSince = (ms) => { onlineSince = ms; };
 
 async function tickDuty(guild, g, c, userId, d, now) {
   if (g.duty[userId] !== d) return; // stämplade ut (eller in igen) medan de andra kollades
@@ -871,7 +943,8 @@ async function tickDuty(guild, g, c, userId, d, now) {
     d.confirmedAt = now;
     db.save();
   }
-  if (d.check && now - d.check.sentAt >= CHECK_REPLY_MIN * 60000) {
+  // (var boten avstängd kunde ingen svara – då räknas de 15 minuterna från att den startade)
+  if (d.check && now - Math.max(d.check.sentAt, onlineSince) >= CHECK_REPLY_MIN * 60000) {
     await clockOut(guild, userId, { reason: 'check', endAt: d.check.sentAt });
   } else if (effective(d, now) >= c.maxHours * H) {
     await clockOut(guild, userId, { reason: 'max' });
@@ -1020,5 +1093,5 @@ module.exports = {
   DEFAULTS, H, cfg, effective, ranking, teamTotal, weekMs, monthMs, streak, userStats, record, unrecord, adjust, log, historyEmbed,
   clockIn, clockOut, ensureDutyRole, panelButtons, myButtons, panelPayload, postPanel, updatePanel, schedulePanel,
   statsEmbed, statsPayload, dayHours, leaderboardPayload, leaderboardImage, tick, handleButton, handleLeaderboardButton, handleStill,
-  handleTjanst, handleAktivitet, sendCheck, sendOutReminder, remindTick, REMIND_TEXT,
+  handleTjanst, handleAktivitet, sendCheck, sendOutReminder, remindTick, REMIND_TEXT, moveRole, syncLeft, setOnlineSince,
 };

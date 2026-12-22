@@ -51,6 +51,7 @@ client.once(Events.ClientReady, async (c) => {
 
   await clearGlobalCommands(c);
 
+  activity.setOnlineSince(Date.now());
   console.log(`\n🚓 Inloggad som ${c.user.tag} · v${updater.currentVersion()}`);
   console.log('Bjud in boten med den här länken:');
   console.log(`https://discord.com/oauth2/authorize?client_id=${c.user.id}&scope=bot%20applications.commands&permissions=269601936\n`);
@@ -61,12 +62,20 @@ client.once(Events.ClientReady, async (c) => {
     activity.updatePanel(guild).catch(() => {});
     inactivity.updatePanel(guild).catch(() => {});
     report.updatePanel(guild).catch(() => {});
+    syncLeft(guild);
   }
   db.save();
   checkForUpdate();
   setTimeout(runTicks, 10000);
   setInterval(runTicks, 60000);
 });
+
+// Vilka har lämnat medan boten var avstängd? Gick det inte att hämta listan: försök igen om 5 min
+function syncLeft(guild) {
+  activity.syncLeft(guild)
+    .catch((err) => { console.warn(`[${guild.name}] Medlemslistan: ${err.message}`); return false; })
+    .then((done) => { if (!done) setTimeout(() => syncLeft(guild), 300000); });
+}
 
 client.on(Events.GuildCreate, async (guild) => {
   db.guild(guild.id);
@@ -91,6 +100,7 @@ client.on(Events.GuildMemberRemove, (member) => {
 client.on(Events.GuildMemberAdd, (member) => {
   const g = db.guild(member.guild.id);
   if (g.stats[member.id]?.left) { delete g.stats[member.id].left; db.save(); } // tillbaka – syns igen
+  inactivity.onRejoin(member.guild, member.id);
   welcome.onMemberJoin(member).catch((err) => console.error('Välkomst-fel:', err));
 });
 

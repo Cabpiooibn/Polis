@@ -4,21 +4,54 @@ const path = require('path');
 
 const DIR = path.join(__dirname, '..', 'data');
 const FILE = path.join(DIR, 'db.json');
+const COPIES = path.join(DIR, 'kopior'); // en kopia per dag, de 7 senaste sparas
 
 let data = { guilds: {} };
 let timer = null;
 
+function read(file) {
+  const d = JSON.parse(fs.readFileSync(file, 'utf8'));
+  if (!d || typeof d !== 'object' || !d.guilds || typeof d.guilds !== 'object') throw new Error('filen har fel innehåll');
+  return d;
+}
+
+const copies = () => { // senaste först
+  try { return fs.readdirSync(COPIES).filter((f) => /^db-\d{4}-\d{2}-\d{2}\.json$/.test(f)).sort().reverse(); } catch { return []; }
+};
+
 function load() {
   try {
-    data = JSON.parse(fs.readFileSync(FILE, 'utf8'));
-    if (!data || typeof data !== 'object' || !data.guilds) data = { guilds: {} };
+    data = read(FILE);
   } catch (err) {
-    if (err.code !== 'ENOENT') {
-      console.error('[db] Kunde inte läsa db.json – sparar en kopia och börjar om tomt.', err.message);
-      try { fs.copyFileSync(FILE, `${FILE}.trasig-${Date.now()}`); } catch { /* ignorera */ }
-    }
     data = { guilds: {} };
+    if (err.code === 'ENOENT') return; // första starten
+    console.error(`[db] Kunde inte läsa db.json (${err.message}).`);
+    try { fs.copyFileSync(FILE, `${FILE}.trasig-${Date.now()}`); } catch { /* ignorera */ }
+    for (const f of copies()) {
+      try {
+        data = read(path.join(COPIES, f));
+        console.error(`[db] Tiderna och inställningarna är återställda från kopian ${f}.`);
+        return;
+      } catch { /* prova nästa */ }
+    }
+    console.error('[db] Det finns ingen kopia att återställa från – börjar om tomt.');
   }
+}
+
+// En gång om dagen: spara undan filen som den var, så att allt går att få tillbaka om den blir trasig
+let copyDay = null;
+function dailyCopy() {
+  const day = new Date().toISOString().slice(0, 10);
+  if (copyDay === day) return;
+  copyDay = day;
+  try {
+    const dest = path.join(COPIES, `db-${day}.json`);
+    if (fs.existsSync(dest) || !fs.existsSync(FILE)) return;
+    read(FILE); // kopiera aldrig en trasig fil
+    fs.mkdirSync(COPIES, { recursive: true });
+    fs.copyFileSync(FILE, dest);
+    for (const old of copies().slice(7)) fs.rmSync(path.join(COPIES, old), { force: true });
+  } catch (err) { console.warn('[db] Kunde inte spara dagens kopia:', err.message); }
 }
 
 function guild(id) {
@@ -64,6 +97,7 @@ function flush() {
   clearTimeout(timer);
   timer = null;
   fs.mkdirSync(DIR, { recursive: true });
+  dailyCopy();
   const tmp = `${FILE}.tmp`;
   fs.writeFileSync(tmp, JSON.stringify(data, null, 2));
   fs.renameSync(tmp, FILE);

@@ -9,7 +9,7 @@ const look = require('../look');
 const t = require('../time');
 const {
   COLORS, EPHEMERAL, embed, send, bar, fit, fetchMember, shrinkEmbeds, fetchTextChannel, removeOldPanels,
-  ensureBotAccess, quickButtons, fetchAllMembers,
+  ensureBotAccess, quickButtons, fetchAllMembers, inOrder,
 } = require('../util');
 const watch = require('./watch');
 const activity = require('./activity');
@@ -69,6 +69,8 @@ async function buildReport(guild, period = 'forra') {
   const rows = activity.ranking(g, period);
   const team = activity.teamTotal(g, wk);
   const prevTeam = activity.teamTotal(g, prevWk);
+  // snittet räknas på dem som räknas (den som lämnat servern finns i totalen men inte bland personerna)
+  const avgMs = rows.length ? rows.reduce((sum, x) => sum + x.ms, 0) / rows.length : 0;
   const status = await goalStatus(guild, g, rows, range);
   const title = `Veckorapport · vecka ${t.weekNumber(wk)}`;
   const subtitle = `${look.brandName(guild)} · ${t.shortDate(range.from)} – ${t.shortDate(range.to)}${period === 'vecka' ? ' · hittills' : ''}`;
@@ -83,9 +85,9 @@ async function buildReport(guild, period = 'forra') {
     lines.push(`${diff >= 0 ? '📈' : '📉'} ${diff >= 0 ? '+' : ''}${diff} % jämfört med vecka ${t.weekNumber(prevWk)}`);
   }
   if (rows.length) {
-    lines.push(`👮 ${rows.length} ${rows.length === 1 ? 'polis' : 'poliser'} i tjänst · snitt ${t.formatDuration(team.ms / rows.length)} per person`);
+    lines.push(`👮 ${rows.length} ${rows.length === 1 ? 'polis' : 'poliser'} i tjänst · snitt ${t.formatDuration(avgMs)} per person`);
   } else {
-    lines.push('Ingen har stämplat in den här veckan ännu.');
+    lines.push(period === 'forra' ? 'Ingen var i tjänst den veckan.' : 'Ingen har stämplat in den här veckan ännu.');
   }
   const overview = embed(guild, COLORS.gold)
     .setTitle(`📊 ${title}${period === 'vecka' ? ' · hittills' : ''}`)
@@ -114,7 +116,7 @@ async function buildReport(guild, period = 'forra') {
       prevMs: prevTeam.ms,
       goalMs: (r.teamHours || 0) * H,
       active: rows.length,
-      avgMs: rows.length ? team.ms / rows.length : 0,
+      avgMs,
       mvpLabel: 'MEST TID',
       mvp: top.length ? { name: cards.memberName(members[0]), avatar: avatars[0], ms: top[0].ms, passes: top[0].passes } : null,
       top: top.map((x, i) => ({ name: cards.memberName(members[i]), avatar: avatars[i], ms: x.ms, passes: x.passes, live: x.live })),
@@ -238,18 +240,18 @@ async function sendReminders(guild, g) {
   }
   if (r.reminderChannel && behind.length) {
     behind.sort((a, b) => a.ms - b.ms);
+    const shown = behind.slice(0, 80); // fler namn får inte plats i ett meddelande
     await send(guild, r.reminderChannel, {
-      content: behind.map((x) => `<@${x.id}>`).join(' ').slice(0, 1900),
+      content: `${shown.map((x) => `<@${x.id}>`).join(' ')}${behind.length > shown.length ? ` …och ${behind.length - shown.length} till` : ''}`,
       embeds: [embed(guild, COLORS.gold)
         .setTitle(`🔔 Påminnelse · veckomål ${r.hours} h`)
         .setDescription(`Veckan nollställs **måndag 00:00**. De här har inte nått målet än:\n\n${fit(behind.map((x) => `⏳ <@${x.id}> · ${t.formatDuration(x.ms)} (${t.formatDuration(goal - x.ms)} kvar)`), 3500)}`)],
-      allowedMentions: { users: behind.map((x) => x.id).slice(0, 100) },
+      allowedMentions: { users: shown.map((x) => x.id) },
     });
   }
   return sent;
 }
 
-// Körs varje minut
 // ---------- Livepanel i rapportkanalen ----------
 // Visar veckan hittills som rapportkort och uppdateras av sig själv var 15:e minut.
 function panelButtons() {
@@ -267,7 +269,8 @@ async function panelPayload(guild) {
   return { ...payload, components: panelButtons() };
 }
 
-async function postPanel(guild, channel) {
+const postPanel = (guild, channel) => inOrder(`panel:req:${guild.id}`, () => doPostPanel(guild, channel));
+async function doPostPanel(guild, channel) {
   const g = db.guild(guild.id);
   g.config.req = { ...(g.config.req || {}) };
   await removeOldPanels(guild, g.config.req);
@@ -287,6 +290,7 @@ async function updatePanel(guild) {
   g.reportPanelAt = Date.now(); // även om något går fel – försök igen om 15 min, inte varje minut
   const ch = await fetchTextChannel(guild, panelChannel);
   if (!ch) { // kanalen finns inte längre
+    if (guild.available === false) return false; // Discord har problem med servern just nu – inget är borttaget
     g.config.req.panelMessageId = null;
     db.save();
     return false;
@@ -294,9 +298,14 @@ async function updatePanel(guild) {
   let gone = false;
   const msg = await ch.messages.fetch(panelMessageId).catch((err) => { gone = err.code === 10008; return null; });
   // bara om panelen verkligen är raderad läggs en ny upp – annars skulle ett tillfälligt fel ge dubbla paneler
-  if (!msg) { if (gone) await postPanel(guild, ch).catch(() => {}); return gone; }
-  await msg.edit({ ...(await panelPayload(guild)), attachments: [] });
-  return true;
+  // en raderad panel kan ligga kvar i botens minne – då märks det först när den ska ändras
+  if (msg) {
+    await msg.edit({ ...(await panelPayload(guild)), attachments: [] })
+      .catch((err) => { if (err.code !== 10008) throw err; gone = true; });
+    if (!gone) return true;
+  }
+  if (gone && g.config.req.panelMessageId === panelMessageId) await postPanel(guild, ch).catch(() => {});
+  return gone;
 }
 
 async function handleButton(interaction) {
@@ -315,6 +324,25 @@ async function handleButton(interaction) {
   return null;
 }
 
+// Nästa försök när rapporten inte gick att skicka: var 5:e minut första timmen, sedan en gång i timmen (högst ett dygn)
+const RETRY_MAX = 36;
+const retryDue = (r) => r && r.tries < RETRY_MAX && Date.now() - r.at >= (r.tries < 12 ? 5 : 60) * 60000;
+
+// Skicka slutrapporten. Går det inte (Discord ligger nere, boten saknar rätt) försöker boten igen senare i stället för att tappa veckan.
+async function sendFinal(guild, g, week) {
+  const tries = (g.reportRetry?.week === week ? g.reportRetry.tries : 0) + 1;
+  g.reportRetry = { week, tries, at: Date.now() }; // sparas innan, så att den inte glöms om boten startas om mitt i
+  db.save();
+  const r = await sendReport(guild, 'forra').catch((err) => ({ ok: false, error: err.message }));
+  if (r.ok || !reportChannels(g).length) g.reportRetry = null;
+  else if (tries === 1) console.warn(`[${guild.name}] Veckorapporten kunde inte skickas – boten försöker igen.`);
+  db.save();
+  if (!r.ok) return;
+  // Lägg livepanelen under slutrapporten igen, nu för den nya veckan
+  const ch = g.config.req?.panelChannel && await fetchTextChannel(guild, g.config.req.panelChannel);
+  if (ch) await postPanel(guild, ch).catch((err) => console.warn('Kunde inte lägga upp rapportpanelen:', err.message));
+}
+
 async function tick(client) {
   const p = t.parts();
   const day = t.weekday();
@@ -326,7 +354,7 @@ async function tick(client) {
   const cur = t.weekKey();
   for (const guildId of db.allGuildIds()) {
     const guild = client.guilds.cache.get(guildId);
-    if (!guild) continue;
+    if (!guild || guild.available === false) continue; // inte med längre, eller Discord har problem med servern
     const g = db.guild(guildId);
     // Första gången (eller första gången med efterhandsutskick): rapportera inte veckor då boten inte fanns
     if (!g.reportCatchup) {
@@ -337,14 +365,12 @@ async function tick(client) {
     }
     if (reportTime && g.lastReportWeek !== prev) {
       g.lastReportWeek = prev;
-      db.save();
-      await sendReport(guild, 'forra');
-      // Lägg livepanelen under slutrapporten igen, nu för den nya veckan
-      const ch = g.config.req?.panelChannel && await fetchTextChannel(guild, g.config.req.panelChannel);
-      if (ch) await postPanel(guild, ch).catch((err) => console.warn('Kunde inte lägga upp rapportpanelen:', err.message));
+      await sendFinal(guild, g, prev);
     } else if (g.config.req?.panelMessageId && Date.now() - (g.reportPanelAt || 0) >= 15 * 60000) {
       await updatePanel(guild).catch((err) => console.warn('Kunde inte uppdatera rapportpanelen:', err.message));
     }
+    if (g.reportRetry && g.reportRetry.week !== prev) { g.reportRetry = null; db.save(); } // en ny vecka har börjat
+    if (retryDue(g.reportRetry)) await sendFinal(guild, g, prev);
     if (reminderTime && g.lastReminderWeek !== cur) {
       g.lastReminderWeek = cur;
       db.save();

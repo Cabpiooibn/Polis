@@ -9,7 +9,7 @@ const look = require('../look');
 const t = require('../time');
 const {
   COLORS, EPHEMERAL, embed, send, addRole, removeRole, queueRole, fetchMember, isManager, dm, fetchTextChannel, removeOldPanels, sendFirst,
-  ensureBotAccess, fit,
+  ensureBotAccess, fit, inOrder,
 } = require('../util');
 
 const MAX_DAYS = 120;
@@ -79,6 +79,7 @@ async function panelPayload(guild) {
     const { png } = await calendarImage(guild);
     const base = panelMessage(guild);
     const e = base.embeds.at(-1).setImage('attachment://inaktivitet.png')
+      .setThumbnail(null) // loggan finns redan i bilden (och filen skickas inte med här)
       .setFooter({ text: `${look.brandName(guild)} · kalendern uppdateras automatiskt`, iconURL: guild.iconURL() ?? undefined });
     return { embeds: [e], components: base.components, files: [new AttachmentBuilder(png, { name: 'inaktivitet.png' })], allowedMentions: { parse: [] } };
   } catch (err) {
@@ -87,7 +88,8 @@ async function panelPayload(guild) {
   }
 }
 
-async function postPanel(guild, channel) {
+const postPanel = (guild, channel) => inOrder(`panel:inact:${guild.id}`, () => doPostPanel(guild, channel));
+async function doPostPanel(guild, channel) {
   const g = db.guild(guild.id);
   await removeOldPanels(guild, g.config.inactivity);
   await ensureBotAccess(guild, channel);
@@ -107,8 +109,9 @@ async function updatePanel(guild) {
   if (!ch) return;
   let gone = false;
   const msg = await ch.messages.fetch(panelMessageId).catch((err) => { gone = err.code === 10008; return null; });
-  if (msg) await msg.edit({ ...(await panelPayload(guild)), attachments: [] }).catch(() => {});
-  else if (gone) await postPanel(guild, ch).catch(() => {}); // panelen raderad – lägg upp en ny
+  // en raderad panel kan ligga kvar i botens minne – då märks det först när den ska ändras
+  if (msg) await msg.edit({ ...(await panelPayload(guild)), attachments: [] }).catch((err) => { gone = err.code === 10008; });
+  if (gone && g.config.inactivity?.panelMessageId === panelMessageId) await postPanel(guild, ch).catch(() => {}); // panelen raderad – lägg upp en ny
 }
 
 // Inaktivitetsloggen
@@ -205,6 +208,18 @@ async function applyRoles(guild, g, rec) {
   if (member && await addRole(member, roleId, `Inaktivitet #${rec.id}`)) { rec.roleGiven = true; db.save(); }
 }
 
+const cancelRow = (id) => new ActionRowBuilder().addComponents(
+  new ButtonBuilder().setCustomId(`inact:cancel:${id}`).setLabel('Ta tillbaka anmälan').setEmoji('🗑️').setStyle(ButtonStyle.Danger),
+);
+
+// Kom någon tillbaka till servern under sin inaktivitet? Rollerna försvinner när man lämnar – ge rollen igen (schemat gör det).
+function onRejoin(guild, userId) {
+  const g = db.guild(guild.id);
+  let any = false;
+  for (const r of Object.values(g.inactivity)) if (r.userId === userId && r.status === 'approved' && r.roleGiven) { r.roleGiven = false; any = true; }
+  if (any) db.save();
+}
+
 async function handleSubmit(interaction) {
   await interaction.deferReply({ flags: EPHEMERAL });
   const g = db.guild(interaction.guild.id);
@@ -230,7 +245,11 @@ async function handleSubmit(interaction) {
   const dup = Object.values(g.inactivity).find((r) => r.userId === interaction.user.id && ['pending', 'approved'].includes(r.status)
     && r.from <= to && r.to >= from);
   if (dup) {
-    return interaction.editReply(`❌ Du har redan en anmälan som täcker en del av perioden: #${dup.id} ${t.prettyDate(dup.from)} – ${t.prettyDate(dup.to)} (${STATUS[dup.status].text.toLowerCase()}).${dup.status === 'pending' ? ' Ta tillbaka den först om du vill ändra datumen.' : ''}`);
+    // första svaret (med knappen) försvinner när man startar om Discord – ge knappen här också
+    return interaction.editReply({
+      content: `❌ Du har redan en anmälan som täcker en del av perioden: #${dup.id} ${t.prettyDate(dup.from)} – ${t.prettyDate(dup.to)} (${STATUS[dup.status].text.toLowerCase()}).${dup.status === 'pending' ? ' Ta tillbaka den först om du vill ändra datumen.' : ''}`,
+      components: dup.status === 'pending' ? [cancelRow(dup.id)] : [],
+    });
   }
 
   const id = g.nextInactivityId++;
@@ -265,9 +284,7 @@ async function handleSubmit(interaction) {
   await logInact(interaction.guild, COLORS.gold, `📝 <@${rec.userId}> anmälde inaktivitet #${id} · ${t.prettyDate(from)} – ${t.prettyDate(to)} · väntar på svar`);
   return interaction.editReply({
     content: `✅ Din anmälan (#${id}) för **${t.prettyDate(from)} – ${t.prettyDate(to)}** är skickad till ledningen. Du får svar i DM.`,
-    components: [new ActionRowBuilder().addComponents(
-      new ButtonBuilder().setCustomId(`inact:cancel:${id}`).setLabel('Ta tillbaka anmälan').setEmoji('🗑️').setStyle(ButtonStyle.Danger),
-    )],
+    components: [cancelRow(id)],
   });
 }
 
@@ -381,7 +398,7 @@ async function tick(client) {
   const today = t.todayStr();
   for (const guildId of db.allGuildIds()) {
     const guild = client.guilds.cache.get(guildId);
-    if (!guild) continue;
+    if (!guild || guild.available === false) continue; // inte med längre, eller Discord har problem med servern
     const g = db.guild(guildId);
     // en gång om dagen: glöm avslutade anmälningar som är mer än ett år gamla (så att datafilen inte växer för evigt)
     if (g.inactPruneDay !== today) {
@@ -504,5 +521,5 @@ async function handleList(interaction) {
 }
 
 module.exports = {
-  calendarImage, panelPayload, panelMessage, postPanel, updatePanel, handleButton, handleSubmit, handleDenyReason, handleList, handleSlash, tick, inactiveDuring, endEarly,
+  calendarImage, panelPayload, panelMessage, postPanel, updatePanel, handleButton, handleSubmit, handleDenyReason, handleList, handleSlash, tick, inactiveDuring, endEarly, onRejoin,
 };

@@ -3,7 +3,7 @@
 const db = require('../db');
 const {
   EPHEMERAL, embed, roleProblem, ensureBotAccess, setPanelChannel, managerRoles, leadSummary,
-  addRole, removeRole, fetchMember, COLORS,
+  roleClash, COLORS,
 } = require('../util');
 const { channelProblem } = require('./setupall');
 
@@ -45,7 +45,7 @@ async function handle(interaction, sub) {
   if (item.type === 'channel') {
     const channel = options.getChannel('kanal');
     if (!channel?.isTextBased?.()) return done('❌ Välj en textkanal.', COLORS.red);
-    await ensureBotAccess(guild, channel); // ger boten rätt i kanalen om den kan
+    await ensureBotAccess(guild, channel, { force: true }); // ger boten rätt i kanalen om den kan
     const problem = channelProblem(guild, channel.id);
     if (problem) return done(`❌ ${problem}\n\nGe boten rätt i ${channel} och kör kommandot igen.`, COLORS.red);
     g.config[item.section] = { ...(g.config[item.section] || {}) };
@@ -66,11 +66,12 @@ async function handle(interaction, sub) {
 
   // roller
   const role = options.getRole('roll');
-  if (!role || role.id === guild.id) return done('❌ @everyone går inte att välja här. Välj en riktig roll.', COLORS.red);
-  if (role.managed) return done(`❌ ${role} styrs av en annan bot eller integration och går inte att använda.`, COLORS.red);
+  if (!role) return done('❌ Välj en roll.', COLORS.red);
+  // t.ex. @everyone, en botroll, eller polisrollen som ledning – då skulle alla kunna ändra allt
+  const clash = roleClash(guild, g, sub === 'ledningsroll' ? 'lead' : item.section, role.id);
+  if (clash) return done(`❌ ${clash}`, COLORS.red);
 
   if (sub === 'ledningsroll') {
-    if (role.id === g.config.req?.role) return done(`❌ ${role} är polisrollen – då skulle alla poliser bli ledning. Välj ledningens egen roll.`, COLORS.red);
     const roles = managerRoles(g).filter((id) => id !== role.id);
     if (roles.length >= 5) return done('❌ Det finns redan 5 ledningsroller. Ta bort någon under 👑 Ledning i `/inställningar` först.', COLORS.red);
     g.config.managerRoles = [...roles, role.id];
@@ -87,15 +88,8 @@ async function handle(interaction, sub) {
   if (sub === 'polisroll') lines.push('Bara de med rollen (och ledningen) kan gå i tjänst.');
   await done(lines.join('\n'), problem ? COLORS.gold : COLORS.green);
 
-  // Byttes tjänstrollen? De som är i tjänst just nu får den nya och blir av med den gamla.
-  if (sub === 'tjänstroll' && old !== role.id && !problem) {
-    for (const userId of Object.keys(g.duty)) {
-      const member = await fetchMember(guild, userId);
-      if (!member) continue;
-      await addRole(member, role.id, 'Ny tjänstroll');
-      if (old) await removeRole(member, old, 'Ny tjänstroll');
-    }
-  }
+  // Byttes tjänst- eller inaktiv-rollen? De som ska ha den just nu får den nya och blir av med den gamla.
+  if (item.give) await require('./activity').moveRole(guild, item.section, old);
   return null;
 }
 

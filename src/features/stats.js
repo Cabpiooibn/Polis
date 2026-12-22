@@ -31,6 +31,14 @@ function monthRanking(g, key = t.monthKey()) {
   return rows.sort((a, b) => b.ms - a.ms);
 }
 
+// Hela polisens tid under en månad – även de som lämnat servern (precis som i veckorapporten och staplarna)
+function monthTotal(g, key = t.monthKey()) {
+  let ms = 0;
+  for (const s of Object.values(g.stats)) for (const [day, v] of Object.entries(s.days || {})) if (day.startsWith(key)) ms += v;
+  if (key === t.monthKey()) for (const id of Object.keys(g.duty)) ms += live(g, id);
+  return ms;
+}
+
 // Tid per dag i en månad för hela polisen: [{ day, ms }]
 function monthDays(g, key) {
   const out = [];
@@ -95,7 +103,7 @@ function collect(g) {
     }
   }
   weekdays[t.weekday() - 1].ms += Object.keys(g.duty).reduce((sum, id) => sum + live(g, id), 0);
-  const month = monthRanking(g).reduce((sum, r) => sum + r.ms, 0);
+  const month = monthTotal(g);
   return {
     totalMs, totalPasses, best, weeks, weekdays, month, active30, onDuty: Object.keys(g.duty).length,
   };
@@ -164,9 +172,9 @@ async function payload(guild) {
 async function buildMonthReport(guild, key = t.prevMonth()) {
   const g = db.guild(guild.id);
   const rows = monthRanking(g, key);
-  const prevRows = monthRanking(g, t.prevMonth(key));
-  const teamMs = rows.reduce((sum, r) => sum + r.ms, 0);
-  const prevMs = prevRows.reduce((sum, r) => sum + r.ms, 0);
+  const teamMs = monthTotal(g, key);
+  const prevMs = monthTotal(g, t.prevMonth(key));
+  const avgMs = rows.length ? rows.reduce((sum, r) => sum + r.ms, 0) / rows.length : 0;
   const name = t.monthName(key);
   const title = `Månadsrapport · ${name}`;
   const lines = [`**Hela polisen:** ${t.formatDuration(teamMs)}`];
@@ -175,8 +183,7 @@ async function buildMonthReport(guild, key = t.prevMonth()) {
     lines.push(`${diff >= 0 ? '📈' : '📉'} ${diff >= 0 ? '+' : ''}${diff} % jämfört med ${t.monthName(t.prevMonth(key)).split(' ')[0]}`);
   }
   if (rows.length) {
-    lines.push(`👮 ${rows.length} ${rows.length === 1 ? 'polis' : 'poliser'} i tjänst · snitt ${t.formatDuration(teamMs / rows.length)} per person`);
-    lines.push(`⭐ **Månadens polis:** <@${rows[0].id}> · ${t.formatDuration(rows[0].ms)}`);
+    lines.push(`👮 ${rows.length} ${rows.length === 1 ? 'polis' : 'poliser'} i tjänst · snitt ${t.formatDuration(avgMs)} per person`);
   } else {
     lines.push('Ingen var i tjänst den här månaden.');
   }
@@ -195,13 +202,13 @@ async function buildMonthReport(guild, key = t.prevMonth()) {
       title,
       subtitle: `${look.brandName(guild)} · 1–${days.length} ${name.split(' ')[0]}`,
       changeLabel: 'MOT FÖRRA MÅNADEN',
-      mvpLabel: 'MÅNADENS POLIS',
+      mvpLabel: 'MEST TID',
       chartLabel: 'TIMMAR PER DAG',
       teamMs,
       prevMs,
       goalMs: 0,
       active: rows.length,
-      avgMs: rows.length ? teamMs / rows.length : 0,
+      avgMs,
       mvp: top.length ? { name: cards.memberName(members[0]), avatar: avatars[0], ms: top[0].ms } : null,
       top: top.map((x, i) => ({ name: cards.memberName(members[i]), avatar: avatars[i], ms: x.ms })),
       days: days.map((x, i) => ({ label: String(i + 1), ms: x.ms })),
@@ -228,18 +235,25 @@ async function tick(client) {
   const prev = t.prevMonth();
   for (const guildId of db.allGuildIds()) {
     const guild = client.guilds.cache.get(guildId);
-    if (!guild) continue;
+    if (!guild || guild.available === false) continue; // inte med längre, eller Discord har problem med servern
     const g = db.guild(guildId);
     // Första gången: skicka inte rapport för en månad som redan har gått
     if (!g.lastMonthReport) { g.lastMonthReport = prev; db.save(); continue; }
-    if (g.lastMonthReport >= prev) continue;
+    const retry = g.monthRetry?.month === prev ? g.monthRetry : null;
+    if (g.lastMonthReport >= prev && !retry) continue;
+    // Gick det inte (Discord ligger nere, boten saknar rätt)? Var 5:e minut första timmen, sedan en gång i timmen (högst ett dygn)
+    if (retry && Date.now() - retry.at < (retry.tries < 12 ? 5 : 60) * 60000) continue;
+    const tries = (retry?.tries || 0) + 1;
     g.lastMonthReport = prev;
+    g.monthRetry = tries < 36 ? { month: prev, tries, at: Date.now() } : null;
     db.save();
-    const r = await sendMonthReport(guild, prev);
-    if (!r.ok) console.warn(`[${guild.name}] Månadsrapport: ${r.error}`);
+    const r = await sendMonthReport(guild, prev).catch((err) => ({ ok: false, error: err.message }));
+    if (r.ok || !(g.config.req?.channel || g.config.duty?.logChannel)) g.monthRetry = null;
+    else if (tries === 1) console.warn(`[${guild.name}] Månadsrapport: ${r.error} Boten försöker igen.`);
+    db.save();
   }
 }
 
 module.exports = {
-  collect, payload, monthRanking, monthDays, buildMonthReport, sendMonthReport, tick,
+  collect, payload, monthRanking, monthTotal, monthDays, buildMonthReport, sendMonthReport, tick,
 };
