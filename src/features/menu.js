@@ -9,7 +9,7 @@ const {
 const db = require('../db');
 const look = require('../look');
 const {
-  EPHEMERAL, embed, roleProblem, managerRoles, managerUsers, setPanelChannel, isManager, ensureBotAccess, leadSummary, roleClash, fetchMember,
+  EPHEMERAL, embed, roleProblem, managerRoles, managerUsers, setPanelChannel, isManager, ensureBotAccess, leadSummary, roleClash, powerful, fetchMember,
 } = require('../util');
 const activity = require('./activity');
 const inactivity = require('./inactivity');
@@ -61,13 +61,16 @@ function roleIssues(guild, c) {
     ['Bädda in länkar', PermissionFlagsBits.EmbedLinks], ['Skicka meddelanden', PermissionFlagsBits.SendMessages]];
   const missing = need.filter(([, bit]) => me && !me.permissions.has(bit)).map(([n]) => n);
   if (missing.length) out.push(`Boten saknar behörigheten ${missing.map((n) => `**${n}**`).join(', ')}.`);
-  for (const [name, id] of [['I Tjänst', c.duty?.role], ['Inaktiv', c.inactivity?.role]]) {
-    if (!id || missing.includes('Hantera roller')) continue;
+  const lead = managerRoles({ config: c });
+  const start = c.welcome?.disabled ? null : c.welcome?.role;
+  for (const [name, id] of [['I Tjänst', c.duty?.role], ['Inaktiv', c.inactivity?.role], ['Startrollen', start]]) {
+    if (!id || missing.includes('Hantera roller') || lead.includes(id)) continue; // ledningsroller: se nedan
     const problem = roleProblem(guild, id);
     if (problem) out.push(`${name}: ${problem}`);
   }
   if (c.req?.role && !guild.roles.cache.has(c.req.role)) out.push('Polisrollen finns inte längre – välj en ny under 🎯 Veckomål.');
-  const lead = managerRoles({ config: c });
+  if (c.req?.role && !lead.includes(c.req.role) && powerful(guild.roles.cache.get(c.req.role))) out.push('Polisrollen har behörigheten **Hantera server** eller **Administratör** – då kan alla poliser ändra allt. Ta bort den från rollen i Serverinställningar › Roller.');
+  if (start && lead.includes(start)) out.push('Startrollen är samma som ledningens roll, så boten ger den inte till nya medlemmar. Välj en annan under 👋 Välkomst.');
   if (c.req?.role && lead.includes(c.req.role)) out.push('Polisrollen är vald som ledning – då kan alla poliser ändra allt. Välj ledningens egen roll under 👑 Välj ledning.');
   for (const [name, id] of [['Tjänstrollen', c.duty?.role], ['Inaktiv-rollen', c.inactivity?.role]]) {
     if (id && lead.includes(id)) out.push(`${name} är vald som ledning – då kan alla som får den ändra allt. Välj ledningens egen roll under 👑 Välj ledning.`);
@@ -262,6 +265,7 @@ function welcomeView(guild, note = '') {
       `**Status:** ${w.channel && !w.disabled ? 'på' : 'av'} · **Kanal:** ${ch(w.channel)} · **Startroll:** ${ro(w.role)}`,
       `**Text:** ${w.text ? `\`${w.text.slice(0, 200).replace(/`/g, "'")}\`` : 'standard'}`,
       `**Bildkort:** ${w.image === false ? 'av' : 'på'} (profilbild, namn och medlemsnummer)`,
+      ...(w.role && roleProblem(guild, w.role) ? [`\n⚠️ **Startrollen ges inte:** ${roleProblem(guild, w.role)}`] : []),
       note ? `\n${note}` : '',
     ].join('\n'));
   return {

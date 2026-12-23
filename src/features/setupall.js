@@ -205,7 +205,7 @@ async function setupAll(interaction, options) {
   let leadFound = false;
   if (leadOpt) lead = [...new Set([leadOpt.id, ...curLead])].slice(0, 5);
   else if (curLead.length || managerUsers(g).length) lead = curLead; // bara personer valda: leta inte efter roller
-  else { lead = findRoles(guild, ROLES.lead.find).filter((r) => r.id !== polis.id).slice(0, 5).map((r) => r.id); leadFound = lead.length > 0; }
+  else { lead = findRoles(guild, ROLES.lead.find).filter((r) => r.id !== polis.id && !roleClash(guild, g, 'lead', r.id)).slice(0, 5).map((r) => r.id); leadFound = lead.length > 0; }
   let leadCreated = false;
   if (!lead.length && !managerUsers(g).length) {
     // Ingen ledningsroll alls (t.ex. efter att servern tömts) – skapa en så att ledningens kanaler syns för någon

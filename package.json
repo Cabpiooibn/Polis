@@ -1,6 +1,6 @@
 {
   "name": "ibrp-polisbot",
-  "version": "5.18.0",
+  "version": "5.18.1",
   "visas": "v1",
   "description": "Discord-bot för IBRP Polismyndigheten: tjänstetid, veckomål, rapporter och inaktivitet",
   "main": "index.js",

@@ -82,6 +82,7 @@ client.once(Events.ClientReady, async (c) => {
     inactivity.updatePanel(guild).catch(() => {});
     report.updatePanel(guild).catch(() => {});
     syncLeft(guild);
+    welcome.checkStartRole(guild).catch((err) => console.warn(`[${guild.name}] Startrollen: ${err.message}`));
   }
   db.save();
   checkForUpdate();

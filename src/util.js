@@ -183,6 +183,11 @@ async function sendFirst(guild, channelIds, payload) {
   return { msg: null, channelId: null, problems };
 }
 
+// Gör rollen den som får den till ledning? (vald ledningsroll, eller Administratör/Hantera server)
+// En sådan roll delar boten aldrig ut själv – annars blir t.ex. alla nya medlemmar ledning.
+const powerful = (role) => Boolean(role?.permissions?.has?.(PermissionFlagsBits.ManageGuild));
+const givesLead = (guild, g, roleId) => managerRoles(g).includes(roleId) || powerful(guild.roles.cache.get(roleId));
+
 // Kan boten ge/ta bort rollen?
 function roleProblem(guild, roleId) {
   const role = guild.roles.cache.get(roleId);
@@ -190,6 +195,7 @@ function roleProblem(guild, roleId) {
   const me = guild.members.me;
   if (!me.permissions.has(PermissionFlagsBits.ManageRoles)) return 'Boten saknar behörigheten **Hantera roller**.';
   if (role.managed) return `${role} styrs av en annan integration och kan inte delas ut.`;
+  if (givesLead(guild, require('./db').guild(guild.id), roleId)) return `${role} ger ledningens rättigheter, så boten delar aldrig ut den. Välj en annan roll.`;
   if (role.position >= me.roles.highest.position) {
     return `Botens roll måste ligga **ovanför** ${role} i rollistan (Serverinställningar › Roller).`;
   }
@@ -216,6 +222,7 @@ async function changeRole(member, roleId, want, reason) {
     const last = lastRole.get(key);
     const unsure = last && last.has !== want && Date.now() - last.at < 120000;
     if (member.roles.cache.has(roleId) === want && !unsure) return true;
+    if (want && givesLead(member.guild, require('./db').guild(member.guild.id), roleId)) return false; // varför: se roleProblem
     let ok = true;
     try { await (want ? member.roles.add(roleId, reason) : member.roles.remove(roleId, reason)); } catch (err) {
       console.warn(`Kunde inte ${want ? 'ge' : 'ta bort'} roll ${roleId} ${want ? 'till' : 'från'} ${member.user.tag}: ${err.message}`);
@@ -243,6 +250,9 @@ function roleClash(guild, g, use, roleId) {
   const lead = managerRoles(g).includes(roleId);
   const police = c.req?.role === roleId;
   const given = [['duty', 'tjänstrollen'], ['inactivity', 'inaktiv-rollen']].find(([k]) => k !== use && c[k]?.role === roleId)?.[1];
+  if (!lead && ['duty', 'inactivity', 'welcome'].includes(use) && powerful(role)) {
+    return `${role} har behörigheten **Hantera server** eller **Administratör** – då skulle alla som får den kunna ändra allt. Välj en annan roll.`;
+  }
   if (use === 'duty' || use === 'inactivity') {
     const lose = use === 'duty' ? 'går ur tjänst' : 'kommer tillbaka';
     if (police) return `${role} är polisrollen – då skulle folk bli av med den när de ${lose}. Välj en egen roll.`;
@@ -422,6 +432,6 @@ function inactivityByUser(g) {
 module.exports = {
   inactivityByUser,
   channelMissing, ensureBotAccess, sendFirst, inOrder, roleClash, categoryOk, allowedOverwrites,
-  COLORS, EPHEMERAL, embed, isManager, managerRoles, managerUsers, brandName, brandColor, fetchTextChannel, send, roleProblem,
+  COLORS, EPHEMERAL, embed, isManager, managerRoles, managerUsers, brandName, brandColor, fetchTextChannel, send, roleProblem, givesLead, powerful,
   addRole, removeRole, queueRole, fetchMember, fetchAllMembers, dm, rolesAboveLead, leadSummary, bar, fit, setPanelChannel, removeOldPanels, embedsLength, shrinkEmbeds, sendLog, inParallel,
 };

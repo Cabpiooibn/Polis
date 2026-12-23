@@ -832,6 +832,8 @@ async function retryRole(guild, g, x) {
   } else if (x.kind === 'duty' || x.kind === 'inact') {
     const shouldHave = x.kind === 'duty' ? Boolean(g.duty[x.userId]) : lazyInactivity().inactiveDuring(g, x.userId, today, today, true);
     if (shouldHave !== x.want) return true;
+  } else if (x.kind === 'start') { // startrollen till en ny medlem
+    if (g.config.welcome?.disabled || g.config.welcome?.role !== x.roleId) return true;
   } else return true; // Veckans polis finns inte längre
   x.tries = (x.tries || 0) + 1;
   if (x.tries > 120) { console.warn(`[${guild.name}] Gav upp att ${x.want ? 'ge' : 'ta bort'} rollen ${x.roleId} för ${x.userId}.`); return true; }
