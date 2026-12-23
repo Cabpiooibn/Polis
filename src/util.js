@@ -279,15 +279,31 @@ function roleClash(guild, g, use, roleId) {
 // Gick det inte att ge eller ta bort en roll (t.ex. Discord strulade en stund)? Spara det och försök igen varje minut.
 // kind: 'duty' (I Tjänst), 'inact' (Inaktiv) eller 'gammal' (roll som bytts ut) – så att det bara görs om det fortfarande stämmer.
 function queueRole(g, userId, roleId, want, kind) {
-  if (!roleId) return;
-  g.roleRetry = (g.roleRetry || []).filter((x) => !(x.userId === userId && x.roleId === roleId));
-  g.roleRetry.push({ userId, roleId, want, kind, since: Date.now() });
+  if (!roleId) return null;
+  const x = { userId, roleId, want, kind, since: Date.now() };
+  g.roleRetry = [...(g.roleRetry || []).filter((y) => !(y.userId === userId && y.roleId === roleId)), x];
+  require('./db').save();
+  return x;
+}
+
+// Ge eller ta bort en roll så att det säkert blir gjort: det skrivs upp först och stryks när det är klart.
+// Stängs boten av mitt i (t.ex. vid en uppdatering) görs det vid nästa start.
+// still(): stämmer det fortfarande när personen är hämtad? (hen kan ha gått i tjänst igen under tiden)
+async function setRole(guild, g, userId, roleId, want, kind, reason, still = () => true) {
+  const x = queueRole(g, userId, roleId, want, kind);
+  if (!x) return;
+  const member = await fetchMember(guild, userId);
+  if (!member || !still() || !(await changeRole(member, roleId, want, reason))) return; // står kvar och provas igen om en minut
+  g.roleRetry = g.roleRetry.filter((y) => y !== x);
   require('./db').save();
 }
 
 async function fetchMember(guild, userId) {
   try { return guild.members.cache.get(userId) ?? (await guild.members.fetch(userId)); } catch { return null; }
 }
+
+// Har personen verkligen lämnat servern? Frågar Discord om just den – bara "finns inte" räknas, inte att Discord strular.
+const hasLeft = (guild, userId) => guild.members.fetch(userId).then(() => false, (err) => err.code === 10007);
 
 // Hela medlemslistan – högst var 6:e timme per server (Discord begränsar det, och boten får ändringar löpande ändå).
 // Returnerar true om listan är komplett.
@@ -296,7 +312,7 @@ async function fetchAllMembers(guild) {
   const last = membersFetched.get(guild.id);
   if (last && Date.now() - last.at < (last.failed ? 60000 : 6 * 3600000)) return last.job; // hämtas den just nu väntar alla på samma hämtning
   const entry = { at: Date.now(), failed: false };
-  entry.job = Promise.resolve().then(() => guild.members.fetch({ time: 60000 })).then(() => true, (err) => {
+  entry.job = Promise.resolve().then(() => guild.members.fetch({ time: 60000 })).then((all) => { forgetGone(guild, all, entry.at); return true; }, (err) => {
     console.warn(`[${guild.name}] Kunde inte hämta alla medlemmar (använder de kända): ${err.message}`);
     entry.failed = true;
     return false;
@@ -304,6 +320,16 @@ async function fetchAllMembers(guild) {
   membersFetched.set(guild.id, entry);
   return entry.job;
 }
+
+// Den som lämnade under ett avbrott ligger annars kvar i minnet som medlem (Discord berättar inte om det efteråt)
+function forgetGone(guild, all, since) {
+  if (!(all?.size >= guild.memberCount * 0.95)) return; // listan är inte hel
+  for (const [id, m] of guild.members.cache) {
+    if (!all.has(id) && id !== guild.client.user?.id && (m.joinedTimestamp || 0) < since - 60000) guild.members.cache.delete(id);
+  }
+}
+// Efter ett längre avbrott: hämta listan på nytt nästa gång den behövs
+const forgetMembers = (guild) => membersFetched.delete(guild.id);
 
 // ▰▰▰▱▱▱ 50 %
 function bar(frac, len = 12) {
@@ -433,5 +459,5 @@ module.exports = {
   inactivityByUser,
   channelMissing, ensureBotAccess, sendFirst, inOrder, roleClash, categoryOk, allowedOverwrites,
   COLORS, EPHEMERAL, embed, isManager, managerRoles, managerUsers, brandName, brandColor, fetchTextChannel, send, roleProblem, givesLead, powerful,
-  addRole, removeRole, queueRole, fetchMember, fetchAllMembers, dm, rolesAboveLead, leadSummary, bar, fit, setPanelChannel, removeOldPanels, embedsLength, shrinkEmbeds, sendLog, inParallel,
+  addRole, removeRole, queueRole, setRole, fetchMember, hasLeft, fetchAllMembers, forgetMembers, dm, rolesAboveLead, leadSummary, bar, fit, setPanelChannel, removeOldPanels, embedsLength, shrinkEmbeds, sendLog, inParallel,
 };

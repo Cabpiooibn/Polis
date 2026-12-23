@@ -57,6 +57,8 @@ function isDoublePress(interaction) {
 }
 
 async function route(interaction, ctx = {}) {
+  // Discord har problem med servern just nu – då finns varken roller eller kanaler att titta på
+  if (interaction.inGuild() && !interaction.guild) return interaction.reply({ content: '⏳ Discord har problem med servern just nu. Försök igen om en stund.', flags: EPHEMERAL });
   if (interaction.isChatInputCommand()) return interaction.inGuild() ? COMMANDS[interaction.commandName]?.(interaction, ctx) : null;
   const area = String(interaction.customId ?? '').split(':')[0];
   if (!interaction.inGuild() && area !== 'still') return null;

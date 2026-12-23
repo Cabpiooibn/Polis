@@ -9,7 +9,7 @@ const cards = require('../cards');
 const look = require('../look');
 const t = require('../time');
 const {
-  COLORS, EPHEMERAL, embed, addRole, removeRole, queueRole, fetchMember, isManager, dm, fetchTextChannel, removeOldPanels, sendFirst,
+  COLORS, EPHEMERAL, embed, addRole, setRole, fetchMember, isManager, dm, fetchTextChannel, removeOldPanels, sendFirst,
   ensureBotAccess, fit, inOrder, sendLog,
 } = require('../util');
 
@@ -196,15 +196,21 @@ async function applyRoles(guild, g, rec) {
   }
   const roleId = g.config.inactivity?.role;
   if (!roleId || rec.roleGiven) return;
+  const key = `${guild.id}:${rec.userId}`;
+  if (Date.now() < (notHere.get(key) || 0)) return;
+  notHere.delete(key);
   const member = await fetchMember(guild, rec.userId);
-  if (member && await addRole(member, roleId, `Inaktivitet #${rec.id}`)) { rec.roleGiven = true; db.save(); }
+  if (!member) notHere.set(key, Date.now() + 5 * 60000); // har kanske lämnat servern – fråga inte Discord varje minut
+  else if (await addRole(member, roleId, `Inaktivitet #${rec.id}`)) { rec.roleGiven = true; db.save(); }
 }
+const notHere = new Map(); // server:person → när boten letar igen
 
 const cancelRow = (id) => buttons.row(buttons.button('cancel', { add: id }));
 
 // Kom någon tillbaka till servern under sin inaktivitet? Rollerna försvinner när man lämnar – ge rollen igen (schemat gör det).
 function onRejoin(guild, userId) {
   const g = db.guild(guild.id);
+  notHere.delete(`${guild.id}:${userId}`);
   let any = false;
   for (const r of Object.values(g.inactivity)) if (r.userId === userId && r.status === 'approved' && r.roleGiven) { r.roleGiven = false; any = true; }
   if (any) db.save();
@@ -468,10 +474,8 @@ async function tick(client) {
         db.save();
         const stillInactive = Object.values(g.inactivity).some((r) => r !== rec && r.userId === rec.userId
           && r.status === 'approved' && r.from <= today && r.to >= today);
+        if (!stillInactive) await setRole(guild, g, rec.userId, g.config.inactivity?.role, false, 'inact', `Inaktivitet #${rec.id} slut`);
         const member = await fetchMember(guild, rec.userId);
-        if (!stillInactive && (!member || !(await removeRole(member, g.config.inactivity?.role, `Inaktivitet #${rec.id} slut`)))) {
-          queueRole(g, rec.userId, g.config.inactivity?.role, false, 'inact'); // försök igen om en minut (har hen lämnat glöms det)
-        }
         if (member) {
           member.send(`👋 Din inaktivitet i **${guild.name}** är slut. Välkommen tillbaka!`).catch(() => {});
         }
@@ -491,21 +495,15 @@ async function endEarly(guild, userId, why) {
   const g = db.guild(guild.id);
   const today = t.todayStr();
   const active = Object.values(g.inactivity).filter((r) => r.userId === userId && r.status === 'approved' && r.from <= today && r.to >= today);
-  const upcoming = Object.values(g.inactivity).filter((r) => r.userId === userId && r.status === 'approved' && r.from > today);
   if (!active.length) return false;
+  for (const rec of active) Object.assign(rec, { status: 'ended', endedEarly: today, endedWhy: why });
+  db.save();
+  await setRole(guild, g, userId, g.config.inactivity?.role, false, 'inact', 'Inaktivitet avslutad i förtid');
   for (const rec of active) {
-    rec.status = 'ended';
-    rec.endedEarly = today;
-    rec.endedWhy = why;
     await refreshReview(guild, g, rec);
     await logInact(guild, COLORS.green, `👋 <@${userId}> är tillbaka – inaktivitet #${rec.id} avslutades i förtid (${why.toLowerCase()}).`);
   }
-  db.save();
   await updatePanel(guild).catch(() => {});
-  if (!upcoming.some((r) => r.from <= today)) {
-    const member = await fetchMember(guild, userId);
-    if (!member || !(await removeRole(member, g.config.inactivity?.role, 'Inaktivitet avslutad i förtid'))) queueRole(g, userId, g.config.inactivity?.role, false, 'inact');
-  }
   return true;
 }
 

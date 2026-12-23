@@ -9,6 +9,7 @@ const LATEST = 'db-senaste.json';
 
 let data = { guilds: {} };
 let timer = null;
+let savedAt = null; // när datan sparades senast innan boten startade
 let whole = false; // filen på disken är hel: den gick att läsa in, eller så är den skriven av boten
 
 function read(file) {
@@ -25,6 +26,7 @@ function load() {
   try {
     data = read(FILE);
     whole = true;
+    savedAt = fs.statSync(FILE).mtimeMs;
   } catch (err) {
     whole = false;
     data = { guilds: {} };
@@ -153,5 +155,5 @@ function save(wait = Math.min(5000, Math.max(400, took * 25))) {
 }
 
 module.exports = {
-  load, guild, allGuildIds, save, flush, normalize, DIR,
+  load, guild, allGuildIds, save, flush, normalize, DIR, savedAt: () => savedAt,
 };

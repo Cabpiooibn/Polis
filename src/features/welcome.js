@@ -3,7 +3,7 @@ const db = require('../db');
 const look = require('../look');
 const cards = require('../cards');
 const {
-  embed, send, addRole, queueRole, roleProblem, givesLead, fetchAllMembers, fit, inOrder, COLORS,
+  embed, send, addRole, queueRole, setRole, roleProblem, givesLead, fetchAllMembers, fit, inOrder, inParallel, COLORS,
 } = require('../util');
 
 const DEFAULT_TEXT = 'Hej {user}, välkommen till **{server}**! Vi är glada att ha dig här.';
@@ -69,6 +69,17 @@ async function doCheckStartRole(guild) {
   if (sent) { g.startRoleWarned = id; db.save(); }
 }
 
+// Gick någon med medan boten var borta? Då får hen startrollen nu – om hen inte har fått någon annan roll under tiden.
+async function giveMissed(guild, since) {
+  const g = db.guild(guild.id);
+  const w = g.config.welcome;
+  if (!since || !w?.role || w.disabled || roleProblem(guild, w.role) || !(await fetchAllMembers(guild))) return;
+  const from = since - 120000; // hostens klocka kan gå lite fel mot Discords
+  const list = [...guild.members.cache.values()].filter((m) => !m.user.bot && m.joinedTimestamp > from && !m.roles.cache.some((r) => r.id !== guild.id));
+  await inParallel(list, 2, (m) => setRole(guild, g, m.id, w.role, true, 'start', 'Gick med medan boten var borta'));
+  if (list.length) console.log(`[${guild.name}] ${list.length} som gick med medan boten var borta har fått startrollen.`);
+}
+
 async function onMemberJoin(member) {
   const g = db.guild(member.guild.id);
   const cfg = g.config.welcome;
@@ -80,4 +91,4 @@ async function onMemberJoin(member) {
   if (cfg.channel) await send(member.guild, cfg.channel, await buildWelcome(member, cfg));
 }
 
-module.exports = { onMemberJoin, checkStartRole, buildWelcome, DEFAULT_TEXT };
+module.exports = { onMemberJoin, giveMissed, checkStartRole, buildWelcome, DEFAULT_TEXT };

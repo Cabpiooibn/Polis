@@ -16,6 +16,7 @@ const updater = require('./updater');
 const router = require('./router');
 const start = require('./start');
 const connection = require('./connection');
+const { forgetMembers } = require('./util');
 const readline = require('readline');
 
 // Bryts kontakten med panelens konsol ska det inte stoppa boten
@@ -34,6 +35,7 @@ db.load();
 start.clearMark(); // den lätta starten fungerar – boten är igång och har läst in datan
 
 const client = new Client({
+  rest: { makeRequest: connection.request },
   intents: [GatewayIntentBits.Guilds, GatewayIntentBits.GuildMembers],
   partials: [Partials.GuildMember],
   // Spara bara det boten använder i minnet (viktigt med flera tusen medlemmar)
@@ -68,6 +70,7 @@ client.once(Events.ClientReady, async (c) => {
   }
 
   // schemat startar alltid, även om något av det som görs vid start skulle gå fel
+  begun = true;
   activity.setOnlineSince(Date.now());
   setTimeout(runTicks, 10000);
   setInterval(runTicks, 60000);
@@ -82,6 +85,7 @@ client.once(Events.ClientReady, async (c) => {
     inactivity.updatePanel(guild).catch(() => {});
     report.updatePanel(guild).catch(() => {});
     syncLeft(guild);
+    welcome.giveMissed(guild, db.savedAt()).catch((err) => console.warn(`[${guild.name}] Nya medlemmar: ${err.message}`));
     welcome.checkStartRole(guild).catch((err) => console.warn(`[${guild.name}] Startrollen: ${err.message}`));
   }
   db.save();
@@ -106,17 +110,50 @@ client.on(Events.Warn, (msg) => console.warn('Discord:', msg));
 client.on(Events.ShardError, (err) => console.warn('Anslutningen till Discord:', err.message));
 // Korta avbrott är vanliga och syns inte i konsolen. Tar det mer än 10 s skrivs det ut.
 let dropped = null;
-client.on(Events.ShardReconnecting, () => { dropped ??= setTimeout(() => { dropped = 'visad'; console.warn('Tappade anslutningen till Discord – kopplar upp igen...'); }, 10000); });
+let heardAt = Date.now(); // senaste händelsen från Discord
+let lostAt = null; // och den sista före avbrottet
+const lost = () => {
+  lostAt ??= heardAt;
+  dropped ??= setTimeout(() => {
+    dropped = 'visad';
+    activity.setOnlineSince(Infinity); // ingen kan svara på "Är du kvar?" nu
+    console.warn('Tappade anslutningen till Discord – kopplar upp igen...');
+  }, 10000);
+};
+client.on(Events.ShardReconnecting, lost);
 const reconnected = () => {
-  if (dropped === 'visad') console.log('Ansluten till Discord igen.'); else clearTimeout(dropped);
+  if (dropped === 'visad') { activity.setOnlineSince(Date.now()); console.log('Ansluten till Discord igen.'); } else clearTimeout(dropped);
   dropped = null;
 };
-client.on(Events.Raw, () => { if (dropped) reconnected(); }); // det kommer händelser igen
+client.on(Events.Raw, () => { if (dropped) reconnected(); heardAt = Date.now(); }); // det kommer händelser igen
+client.on(Events.ShardResume, () => { lostAt = null; }); // allt som hände under avbrottet kommer i efterhand
+// Gick det inte att fortsätta där den var har boten missat vad som hände under avbrottet: vilka har gått med och lämnat?
+// Högst varannan minut, eftersom hela medlemslistan hämtas.
+let begun = false;
+let catchUpAt = 0;
+let catchUpTimer = null;
+let missedSince = null;
+client.on(Events.ShardReady, () => {
+  if (!begun) return; // första inloggningen – det sköts i ClientReady
+  missedSince = Math.min(missedSince ?? Infinity, lostAt ?? heardAt);
+  lostAt = null;
+  if (catchUpTimer) return;
+  catchUpTimer = setTimeout(() => {
+    const since = missedSince;
+    catchUpTimer = null; missedSince = null; catchUpAt = Date.now();
+    for (const guild of client.guilds.cache.values()) {
+      forgetMembers(guild);
+      syncLeft(guild);
+      welcome.giveMissed(guild, since).catch((err) => console.warn(`[${guild.name}] Nya medlemmar: ${err.message}`));
+    }
+  }, Math.max(5000, catchUpAt + 120000 - Date.now()));
+  catchUpTimer.unref();
+});
 // Discord har stängt anslutningen för gott, t.ex. för att token är bytt: börja om från början (är token fel står det då i konsolen).
 // Andra koder kopplar biblioteket upp igen själv.
 const FINAL = [4004, 4010, 4011, 4012, 4013, 4014];
 client.on(Events.ShardDisconnect, (event) => {
-  if (!FINAL.includes(event?.code)) return;
+  if (!FINAL.includes(event?.code)) { lost(); return; } // kod 1000 kommer hit, men biblioteket kopplar upp igen ändå
   console.error(`Discord stängde anslutningen (kod ${event?.code}). Startar om.`);
   restartSoon();
 });

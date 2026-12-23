@@ -99,7 +99,7 @@ function reset(guild) {
 }
 
 // Loggan till bildkorten: bitmap = egen logga, undefined = IceBear-standard, null = loggan avstängd
-const cardLogoCache = new Map();
+const cardLogoCache = new Map(); // server → { key, img } – bara den senaste, en stor logga tar 10 MB i minnet
 async function cardLogo(guild) {
   const l = look(guild);
   if (!l.logo) return null;
@@ -107,15 +107,11 @@ async function cardLogo(guild) {
   if (!c || !['png', 'jpg'].includes(c.ext)) return undefined; // GIF/WEBP går inte att rita – standardloggan
   if ((l.logoPx || 0) > MAX_PIXELS) return undefined; // jättestor bild (över ca 1600×1600) tar för lång tid att rita – standardloggan
   const key = `${c.path}:${fs.statSync(c.path).mtimeMs}`;
-  if (!cardLogoCache.has(key)) {
-    try {
-      cardLogoCache.set(key, await decodeFile(c.path));
-    } catch (err) {
-      console.warn('Kunde inte läsa den egna loggan:', err.message);
-      cardLogoCache.set(key, undefined);
-    }
+  if (cardLogoCache.get(guild.id)?.key !== key) {
+    const img = await decodeFile(c.path).catch((err) => { console.warn('Kunde inte läsa den egna loggan:', err.message); });
+    cardLogoCache.set(guild.id, { key, img });
   }
-  return cardLogoCache.get(key);
+  return cardLogoCache.get(guild.id).img;
 }
 
 function parseColor(input) {
