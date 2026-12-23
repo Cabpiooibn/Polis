@@ -16,6 +16,7 @@ const updater = require('./updater');
 const router = require('./router');
 const start = require('./start');
 const connection = require('./connection');
+const reset = require('./reset');
 const { forgetMembers } = require('./util');
 const readline = require('readline');
 
@@ -227,11 +228,14 @@ function consoleCommands() {
       }
     } else if (['stop', 'stopp', 'avsluta', 'exit'].includes(cmd)) {
       shutdown(); // en del hostar skickar "stop" i konsolen när man trycker Stop
+    } else if (reset.COMMAND.test(cmd)) {
+      if (!begun) console.log('Boten har inte kopplat upp än. Försök igen om en stund.');
+      else await reset.command(client, cmd).catch((err) => console.error(`❌ Nollställningen blev inte klar: ${err.message}`));
     } else if (cmd === 'version') {
       console.log(`Version ${updater.label()}`);
       checkForUpdate(true);
     } else if (['hjälp', 'help', '?'].includes(cmd)) {
-      console.log('Kommandon i konsolen:\n  uppdatera          hämta senaste versionen och starta om\n  uppdatera tvinga   installera om även om du har senaste\n  version            visa versionen\n  stop               spara och stäng av');
+      console.log('Kommandon i konsolen:\n  uppdatera          hämta senaste versionen och starta om\n  uppdatera tvinga   installera om även om du har senaste\n  nollställ          ta bort alla tider, pass och inaktivitetsanmälningar (du får bekräfta först)\n  version            visa versionen\n  stop               spara och stäng av');
     } else {
       console.log(`Okänt kommando "${cmd}". Skriv  hjälp  för att se vad som finns.`);
     }

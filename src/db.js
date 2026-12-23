@@ -61,8 +61,8 @@ function dailyCopy() {
 
 // En gång i timmen: en kopia som garanterat ligger på disken. Stängs hosten av hårt mitt i en skrivning tappas högst en timme.
 let copyAt = 0;
-function hourlyCopy(text) {
-  if (Date.now() - copyAt < 3600000) return;
+function hourlyCopy(text, now = false) {
+  if (!now && Date.now() - copyAt < 3600000) return;
   copyAt = Date.now();
   try {
     fs.mkdirSync(COPIES, { recursive: true });
@@ -118,7 +118,8 @@ function allGuildIds() {
   return Object.keys(data.guilds);
 }
 
-function flush() {
+// copy: ta timkopian på en gång (t.ex. efter en nollställning, så att de gamla tiderna inte kommer tillbaka därifrån)
+function flush(copy = false) {
   clearTimeout(timer);
   timer = null;
   fs.mkdirSync(DIR, { recursive: true });
@@ -128,7 +129,7 @@ function flush() {
   fs.writeFileSync(tmp, text);
   fs.renameSync(tmp, FILE);
   whole = true;
-  hourlyCopy(text);
+  hourlyCopy(text, copy === true);
 }
 
 // Sparar senast 400 ms efter första ändringen – skjuts inte upp hur mycket som än händer.

@@ -95,7 +95,7 @@ Kolla sedan i **`/inställningar`** att inga ⚠️ syns högst upp och att rät
 ## Uppdatera
 Skriv **`uppdatera`** i hostens Console, eller **`/uppdatera`** i Discord. Boten hämtar senaste versionen, byter filer och startar om. `.env` och mappen `data` rörs aldrig. Kommer den inte tillbaka inom en minut, tryck **Start**.
 
-Andra kommandon i konsolen: `version` och `hjälp`.
+Andra kommandon i konsolen: `nollställ` (tar bort alla tider, pass och inaktivitetsanmälningar – du får se vad som försvinner och bekräfta först), `version` och `hjälp`.
 
 ## Bra att veta
 - All data sparas i `data/db.json`. Boten sparar en kopia i timmen och en om dagen (de 7 senaste) i `data/kopior` och använder dem om filen skulle bli trasig.
